@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "pnpm build && pnpm preview",
-    "dev": "vite --host localhost",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build && vite build --config vite.web.config.ts --mode phone && vite build --config vite.studio.config.ts",
     "preview": "node dist-studio/main.js",
     "type-check": "vue-tsc --noEmit",

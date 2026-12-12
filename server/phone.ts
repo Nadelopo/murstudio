@@ -6,6 +6,7 @@ export type PhoneInfo = {
   origin: string
   error: string
   testCA?: string | Buffer
+  lanCA?: Buffer
 }
 
 function isLoopback(host: string) {
@@ -33,7 +34,7 @@ function validOrigin(address: string, test: boolean) {
 export function phoneConfig(env: NodeJS.ProcessEnv) {
   const { MUR_WEB_ORIGIN: address, MUR_WEB_HOST: host } = env
   if (!address || !host) {
-    throw new Error('Укажите HTTPS-адрес MUR_WEB_ORIGIN, IP компьютера MUR_WEB_HOST, MUR_TLS_CERT и MUR_TLS_KEY. Перезапустите pnpm start.')
+    throw new Error('Для домашней сети перезапустите студию командой pnpm dev --host. Для своего домена настройте MUR_WEB_ORIGIN, MUR_WEB_HOST, MUR_TLS_CERT и MUR_TLS_KEY перед pnpm start.')
   }
 
   validOrigin(address, env.MUR_E2E === '1')
@@ -107,7 +108,7 @@ export async function checkPhone(info: PhoneInfo, test: boolean): Promise<PhoneI
         agent: false,
         signal: AbortSignal.timeout(4000),
         rejectUnauthorized: true,
-        ca: test ? info.testCA : undefined,
+        ca: test ? info.testCA : info.lanCA,
       }, response => {
         response.resume()
         resolve(response.statusCode === 200 && response.headers['x-murstudio-page'] === 'phone' &&

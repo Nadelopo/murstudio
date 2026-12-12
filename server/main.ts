@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { Scenes } from '../web/server/scenes'
 import { site, validAddress } from '../web/server/site'
 import { attach, tickScenes } from '../web/server/transport'
+import { lanAddress, lanConfig } from './lan'
 import { createOutput } from './output'
 import { phoneConfig, type PhoneInfo } from './phone'
 
@@ -37,6 +38,8 @@ function track(server: Server | TlsServer) {
 
 async function start() {
   const test = process.env.MUR_E2E === '1'
+  const useLan = !test && process.argv[2] === '--host'
+  const command = useLan ? 'pnpm dev --host' : 'pnpm start'
   const port = test ? Number(process.env.MUR_STUDIO_PORT || 4713) : 4173
   const origin = new URL('http://localhost:' + port)
   const scenes = new Scenes(test ? undefined : '.murstudio/studio.json', () => performance.now(), true)
@@ -102,7 +105,7 @@ async function start() {
     await listen(local, port, '127.0.0.1')
   } catch (reason) {
     console.error((reason as NodeJS.ErrnoException).code === 'EADDRINUSE'
-      ? `Порт ${port} занят. Остановите другой процесс и повторите pnpm start. Адрес OBS не изменён.`
+      ? `Порт ${port} занят. Остановите другой процесс и повторите ${command}. Адрес OBS не изменён.`
       : `Не удалось открыть localhost:${port}. Проверьте доступность порта.`)
     process.exitCode = 1
     await shutdown()
@@ -111,7 +114,8 @@ async function start() {
   if (stopping) return
 
   try {
-    const config = phoneConfig(process.env)
+    const lan = useLan ? lanConfig(lanAddress(process.argv[3])) : undefined
+    const config = lan?.config ?? phoneConfig(process.env)
     if (test) {
       phone.testCA = config.tls.cert
     }
@@ -131,20 +135,33 @@ async function start() {
     if (stopping) return
 
     phone.origin = config.origin.origin
+    if (lan) {
+      phone.lanCA = lan.ca
+      console.info('Для Android перенесите по USB только ' + lan.file)
+      console.info('SHA-256 · ' + lan.fingerprint)
+    }
     mobile.on('error', () => {
       closePhone?.()
-      phone.error = 'Вход телефона остановлен. Проверьте адрес и порт HTTPS, перезапустите pnpm start.'
+      phone.error = `Вход телефона остановлен. Проверьте адрес и порт HTTPS, перезапустите ${command}.`
       console.warn(phone.error)
     })
   } catch (reason) {
     closePhone?.()
     const error = reason as NodeJS.ErrnoException
     if (error.code === 'EADDRINUSE') {
-      phone.error = 'Порт HTTPS уже занят. Освободите его или измените порт в MUR_WEB_ORIGIN и перезапустите pnpm start.'
+      phone.error = useLan
+        ? 'Порт HTTPS уже занят. Освободите 4443 и повторите pnpm dev --host.'
+        : 'Порт HTTPS уже занят. Освободите его или измените порт в MUR_WEB_ORIGIN и перезапустите pnpm start.'
     } else if (error.code) {
-      phone.error = 'Проверьте IP компьютера, порт HTTPS и соответствие ключа сертификату. Перезапустите pnpm start.'
+      phone.error = `Проверьте IP компьютера, порт HTTPS и соответствие ключа сертификату. Перезапустите ${command}.`
     } else {
       phone.error = error.message
+    }
+    if (useLan) {
+      console.error(phone.error)
+      process.exitCode = 1
+      await shutdown()
+      return
     }
   }
   if (stopping) return
