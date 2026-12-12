@@ -10,7 +10,7 @@ export type Peer = 'phone' | 'viewer'
 export type Role = 'owner' | Peer
 export type Description = { type: 'offer' | 'answer'; sdp: string }
 export type Pending = { id: string; phrase: string }
-export type Problem = 'invalid' | 'expired' | 'busy' | 'denied' | 'revoked' |
+export type Problem = 'invalid' | 'expired' | 'busy' | 'replaced' | 'denied' | 'revoked' |
   'stopped' | 'offline' | 'capacity' | 'unavailable'
 
 export type Entry =

@@ -82,3 +82,24 @@ test('пока отсутствует телефон, владелец може�
   await expect(panel.getByRole('status')).toHaveText('Ждём телефон')
   await expect(btn(panel, 'Подключить телефон')).toBeVisible()
 })
+
+test('после потери новой ссылки панель не предлагает скопировать старую', async ({ open }) => {
+  const panel = await open('panel')
+  const previous = await makeScene(panel)
+  await panel.evaluate(() => {
+    const socket = window.networkTest.sockets.at(-1)!
+    const accept = socket.onmessage!
+    socket.onmessage = event => {
+      if (JSON.parse(event.data).type === 'rotated') socket.close()
+      else accept.call(socket, event)
+    }
+  })
+  await btn(panel, 'Перевыпустить').click()
+  await panel.getByRole('dialog').getByRole('button', { name: 'Перевыпустить' }).click()
+  await btn(panel, 'Возобновить управление').click()
+  await expect(panel.getByText('Нет сохранённой копии ссылки.', { exact: false })).toBeVisible()
+  await expect(btn(panel, 'Скопировать ссылку OBS')).toHaveCount(0)
+  await btn(panel, 'Перевыпустить').click()
+  await panel.getByRole('dialog').getByRole('button', { name: 'Перевыпустить' }).click()
+  expect(await copySource(panel) !== previous).toBe(true)
+})

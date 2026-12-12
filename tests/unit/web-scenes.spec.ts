@@ -130,7 +130,7 @@ describe('Права на сцену', () => {
     obs.act({ type: 'delete' }).rejected('denied')
     expect(owner.read('state').character).toBe('frog')
     const panel = new Socket(server).act(control)
-    owner.rejected('busy')
+    owner.rejected('replaced')
     expect(panel.inbox.map(item => item.type)).toEqual(['state'])
   })
 
@@ -227,7 +227,7 @@ describe('Действующая пара и отзыв', () => {
     const next = new Socket(server).act(resume)
     const fresh = next.read('approved').recovery!
     expect(fresh).not.toBe(resume.key)
-    new Socket(server).act({ ...resume, type: 'retire' }).rejected('stopped')
+    new Socket(server).act({ ...resume, type: 'retire' }).rejected('expired')
     expect(next.closed).toBe(false)
     next.close()
     const cancel = new Socket(server).act({ ...resume, type: 'retire', key: fresh })

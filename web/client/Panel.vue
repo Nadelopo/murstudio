@@ -31,7 +31,7 @@ function resetCopy() {
   copied.value = false
   manualCopy.value = false
 }
-watch(source, resetCopy)
+watch([source, () => !!state.value], resetCopy)
 watch(copyField, input => input?.select())
 
 async function copy() {
@@ -123,6 +123,11 @@ function confirm() {
                 <button class="text-action" @click="ask('rotate')"><RefreshCcw /> Перевыпустить</button>
                 <button class="text-action" @click="ask('viewer')"><Unplug /> Отозвать ссылку</button>
               </div>
+            </template>
+            <template v-else-if="state.hasLink">
+              <p>Нет сохранённой копии ссылки. Если нужно подключить другой источник, перевыпустите её.</p>
+              <button class="soft" @click="ask('rotate')"><RefreshCcw /> Перевыпустить</button>
+              <button class="text-action" @click="ask('viewer')"><Unplug /> Отозвать ссылку</button>
             </template>
             <button v-else class="primary" @click="send({ type: 'rotate' })">Создать ссылку OBS</button>
           </section>

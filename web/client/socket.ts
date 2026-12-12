@@ -59,9 +59,8 @@ export function connect(entry: Entry, notice: (message: Notice) => void, lost: (
         disconnected()
         return
       }
-    } else {
-      reason = 'offline'
     }
+    reason = 'offline'
     notice(message)
   }
   ws.onerror = disconnected

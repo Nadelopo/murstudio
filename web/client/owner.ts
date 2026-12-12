@@ -7,7 +7,8 @@ import { connect, type Socket } from './socket'
 const errors: Record<Problem, string> = {
   denied: 'У этой вкладки больше нет доступа. Можно создать новую сцену.',
   expired: 'Время подтверждения вышло. Подключите устройство ещё раз.',
-  busy: 'Сцена открыта в другой вкладке. Возобновите управление здесь.',
+  busy: 'Уже подключён другой телефон. Сначала отключите его.',
+  replaced: 'Сцена открыта в другой вкладке. Возобновите управление здесь.',
   invalid: 'Не удалось прочитать ответ. Обновите страницу.',
   revoked: 'Доступ к сцене отозван.',
   capacity: 'Слишком много подключений. Повторите позже.',
@@ -112,7 +113,16 @@ export function useOwner() {
     deleting = false
     error.value = ''
     waiting.value = true
-    if (!storageError.value) scene.value = ownerKeys()
+    if (!storageError.value) {
+      const current = ownerKeys()
+      if (!current && scene.value) {
+        scene.value = null
+        waiting.value = false
+        error.value = 'Ключ сцены удалён в другой вкладке. Создайте новую сцену.'
+        return
+      }
+      scene.value = current
+    }
     const saved = scene.value
     socket = connect(saved ? { type: 'owner', scene: saved.scene, key: saved.ownerKey }
       : { type: 'create', character: character.value }, update, lost)
@@ -121,6 +131,8 @@ export function useOwner() {
   function send(command: Action) {
     error.value = ''
     if (command.type === 'delete') deleting = true
+    // Потеря ответа после смены прав не должна вернуть в интерфейс старую ссылку.
+    if (command.type === 'rotate' && scene.value) persist({ ...scene.value, viewerKey: null })
     if (command.type === 'revoke' && command.role === 'phone') cancelTimer()
     if (!socket?.send(command)) lost('offline')
   }

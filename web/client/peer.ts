@@ -17,6 +17,7 @@ type Events = {
 }
 
 const explain: Record<Problem, string> = {
+  replaced: 'Доступ передан другой вкладке.',
   busy: 'К сцене уже подключено устройство. Проверьте подключение в панели.',
   invalid: 'Не удалось согласовать соединение. Повторите подключение из панели.',
   denied: 'Доступ не подтверждён. Запросите новый QR в панели.',
@@ -51,11 +52,12 @@ export function endpoint(initial: Login, events: Events) {
     if (!stopping || performance.now() >= cancelUntil) return
     events.change('finished', 'На телефоне всё остановлено. После обрыва право возврата истечёт в течение двух минут. Его можно отозвать в панели.')
     socket = connect({ ...stopping, type: 'retire' }, () => {}, code => {
-      if (code === 'offline') {
+      if (code === 'offline' || code === 'unavailable') {
         retryTimer = window.setTimeout(retire, 4000)
       } else {
         stopping = undefined
-        events.change('finished', explain.stopped)
+        events.change('finished', code === 'stopped' ? explain.stopped :
+          'Камера выключена. Прежний ключ не действует. Проверьте подключение в панели.')
       }
     })
   }
@@ -82,7 +84,7 @@ export function endpoint(initial: Login, events: Events) {
   function lost(code: Problem) {
     disconnect()
     if (finished) {
-      if (code === 'offline' && stopping) retire()
+      if (stopping && !['stopped', 'revoked'].includes(code)) retire()
       else {
         stopping = undefined
         events.change('finished', explain.stopped)

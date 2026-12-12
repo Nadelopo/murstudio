@@ -249,7 +249,7 @@ export class Scenes {
       }
 
       if (scene.owner) {
-        this.reject(scene.owner, 'busy')
+        this.reject(scene.owner, 'replaced')
       }
       scene.owner = client
       this.members.set(client, { scene, role: 'owner' })
@@ -280,7 +280,11 @@ export class Scenes {
     if (message.type === 'retire') {
       // Если связь оборвалась перед остановкой, закрываем прежний сеанс
       // по его ключу без восстановления потока и без прав на следующую пару.
-      if (scene.recovery?.hash === digest) this.revoke(scene, 'phone', 'stopped')
+      if (scene.recovery?.hash !== digest) {
+        this.reject(client, 'expired')
+        return
+      }
+      this.revoke(scene, 'phone', 'stopped')
       this.reject(client, 'stopped')
       return
     }
