@@ -16,6 +16,11 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check": "pnpm type-check && pnpm test && pnpm build && pnpm test:e2e",
+    "web:build": "vite build --config vite.web.config.ts && pnpm web:service",
+    "web:serve": "node dist-service/main.js",
+    "web:start": "pnpm web:build && pnpm web:serve",
+    "web:test": "playwright test --config playwright.web.config.ts",
+    "web:check": "pnpm type-check && pnpm test && pnpm web:build && pnpm web:test",
     "web:service": "vite build --config vite.service.config.ts"
   },
   "dependencies": {
