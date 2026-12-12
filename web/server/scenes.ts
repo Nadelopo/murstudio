@@ -1,0 +1,431 @@
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import { inviteMs, leaseMs, type Action, type Entry, type Notice, type Peer,
+  type Pending, type Problem, type Request, type Role } from '../shared/protocol'
+import { maxScenes, SceneStore, type SavedScene } from './store'
+
+export type Client = {
+  send: (notice: Notice) => void
+  close: () => void
+}
+
+type Temporary = {
+  hash: string
+  until: number
+}
+
+type Candidate = {
+  client: Client
+  check: Pending
+  until: number
+  bindingHash?: string
+}
+
+type Pair = {
+  id: string
+  until: Record<Peer, number>
+  connected: Record<Peer, boolean>
+  next: 'offer' | 'answer' | null
+}
+
+type Scene = {
+  saved: SavedScene
+  owner?: Client
+  phone?: Client
+  viewer?: Client
+  waiting: Partial<Record<Peer, Candidate>>
+  invite?: Temporary
+  recovery?: Temporary
+  pair?: Pair
+}
+
+type Membership = {
+  scene: Scene
+  role: Role
+}
+
+const peers: Peer[] = ['phone', 'viewer']
+const resumeMs = 120_000
+const key = () => randomBytes(32).toString('base64url')
+const id = () => randomBytes(16).toString('base64url')
+const hash = (secret: string) => createHash('sha256').update(secret).digest('hex')
+
+function phrase() {
+  const words = ['Лимон', 'Акула', 'Кот', 'Панда', 'Облако', 'Звезда', 'Маяк', 'Вишня']
+  return words[randomInt(words.length)] + ' ' + randomInt(1000, 10000)
+}
+
+function report(scene: Scene) {
+  scene.owner?.send({
+    type: 'state',
+    character: scene.saved.character,
+    bound: !!scene.saved.bindingHash,
+    viewer: !!scene.viewer,
+    phone: !!scene.phone,
+    connected: !!scene.pair?.connected.phone && !!scene.pair?.connected.viewer,
+    pendingViewer: scene.waiting.viewer?.check ?? null,
+    pendingPhone: scene.waiting.phone?.check ?? null,
+  })
+}
+
+function announce(scene: Scene) {
+  const notice: Notice = { type: 'pair', session: scene.pair?.id ?? null, character: scene.saved.character }
+  scene.viewer?.send(notice)
+  scene.phone?.send(notice)
+  report(scene)
+}
+
+function newPair(scene: Scene, now: number) {
+  // При каждом восстановлении сокета новая пара. Старая сигнализация больше
+  // не подходит, даже когда телефон и приёмник используют прежние ключи.
+  const initial = now + 10_000
+  scene.pair = scene.phone && scene.viewer ? {
+    id: id(),
+    until: { phone: initial, viewer: initial },
+    connected: { phone: false, viewer: false },
+    next: 'offer',
+  } : undefined
+  announce(scene)
+}
+
+// Входные команды проверяет транспорт. Здесь проверяются полномочия,
+// допустимость переходов и время жизни прав, без зависимости от WebSocket.
+export class Scenes {
+  private readonly store: SceneStore
+  private readonly scenes = new Map<string, Scene>()
+  private readonly members = new WeakMap<Client, Membership>()
+  private readonly closed = new WeakSet<Client>()
+
+  constructor(file?: string, private readonly now: () => number = Date.now) {
+    this.store = new SceneStore(file)
+    for (const saved of this.store.values()) {
+      this.scenes.set(saved.id, { saved, waiting: {} })
+    }
+  }
+
+  receive(client: Client, message: Request) {
+    if (this.closed.has(client)) return
+
+    const member = this.members.get(client)
+    try {
+      // Явная остановка сильнее таймаута, иначе на границе lease
+      // у ушедшего телефона осталось бы двухминутное право восстановления.
+      if (message.type === 'stop' && member?.scene.phone === client) {
+        this.revoke(member.scene, 'phone', 'stopped')
+        return
+      }
+
+      if (member) {
+        this.expire(member.scene)
+        if (this.closed.has(client)) return
+      }
+
+      if ('key' in message || message.type === 'create') {
+        if (member) {
+          this.reject(client, 'invalid')
+        } else {
+          this.enter(client, message)
+        }
+        return
+      }
+
+      if (!member || member.scene[member.role] !== client) {
+        this.reject(client, 'denied')
+        return
+      }
+
+      if (member.role === 'owner') {
+        this.control(member.scene, client, message)
+      } else {
+        this.route(member.scene, client, member.role, message)
+      }
+    } catch {
+      // Не выдаём детали хранилища и не подтверждаем незафиксированные изменения.
+      if (member?.role === 'owner') {
+        client.send({ type: 'error', code: 'unavailable' })
+      } else {
+        this.reject(client, 'unavailable')
+      }
+    }
+  }
+
+  disconnect(client: Client) {
+    const member = this.members.get(client)
+    this.members.delete(client)
+    this.closed.add(client)
+    if (!member) return
+
+    const { scene, role } = member
+    if (role === 'owner') {
+      scene.owner = undefined
+    } else if (scene[role] === client) {
+      scene[role] = undefined
+      if (role === 'phone' && scene.recovery) {
+        scene.recovery.until = this.now() + resumeMs
+      }
+
+      newPair(scene, this.now())
+    } else if (scene.waiting[role]?.client === client) {
+      delete scene.waiting[role]
+      report(scene)
+    }
+  }
+
+  tick() {
+    for (const scene of this.scenes.values()) {
+      this.expire(scene)
+    }
+  }
+
+  private expire(scene: Scene) {
+    const now = this.now()
+    if (scene.invite && scene.invite.until <= now) {
+      scene.invite = undefined
+    }
+    if (scene.recovery && scene.recovery.until <= now) {
+      scene.recovery = undefined
+    }
+
+    const pair = scene.pair
+    for (const role of peers) {
+      const candidate = scene.waiting[role]
+      if (candidate && candidate.until <= now) {
+        this.reject(candidate.client, 'expired')
+      }
+      if (pair && pair.until[role] <= now) {
+        this.reject(scene[role]!, 'offline')
+      }
+    }
+  }
+
+  private reject(client: Client, code: Problem) {
+    this.disconnect(client)
+    client.send({ type: 'error', code })
+    client.close()
+  }
+
+  private persist(scene: Scene, saved: SavedScene) {
+    this.store.put(saved)
+    scene.saved = saved
+  }
+
+  private enter(client: Client, message: Entry) {
+    if (message.type === 'create') {
+      if (this.scenes.size >= maxScenes) {
+        this.reject(client, 'capacity')
+        return
+      }
+
+      const ownerKey = key()
+      const viewerKey = key()
+      const saved: SavedScene = {
+        id: id(), character: message.character,
+        ownerHash: hash(ownerKey), viewerHash: hash(viewerKey), bindingHash: null,
+      }
+      this.store.put(saved)
+      const scene: Scene = { saved, waiting: {}, owner: client }
+      this.scenes.set(saved.id, scene)
+      this.members.set(client, { scene, role: 'owner' })
+      client.send({ type: 'created', scene: saved.id, ownerKey, viewerKey })
+      report(scene)
+      return
+    }
+
+    const scene = this.scenes.get(message.scene)
+    if (!scene) {
+      this.reject(client, 'denied')
+      return
+    }
+
+    this.expire(scene)
+    const digest = hash(message.key)
+    if (message.type === 'owner') {
+      if (digest !== scene.saved.ownerHash) {
+        this.reject(client, 'denied')
+        return
+      }
+
+      if (scene.owner) {
+        this.reject(scene.owner, 'busy')
+      }
+      scene.owner = client
+      this.members.set(client, { scene, role: 'owner' })
+      report(scene)
+      return
+    }
+
+    if (message.type === 'viewer') {
+      const bindingHash = hash(message.binding)
+      if (scene.saved.viewerHash !== digest ||
+        (scene.saved.bindingHash && scene.saved.bindingHash !== bindingHash)) {
+        this.reject(client, 'denied')
+        return
+      }
+      if (scene.viewer || scene.waiting.viewer) {
+        this.reject(client, 'busy')
+        return
+      }
+
+      if (scene.saved.bindingHash) {
+        this.approve(scene, client, 'viewer')
+      } else {
+        this.wait(scene, client, 'viewer', this.now() + inviteMs, bindingHash)
+      }
+      return
+    }
+
+    if (message.type === 'resume') {
+      if (scene.recovery?.hash !== digest) {
+        this.reject(client, 'expired')
+      } else if (scene.phone || scene.waiting.phone) {
+        this.reject(client, 'busy')
+      } else {
+        this.approve(scene, client, 'phone', message.key)
+      }
+      return
+    }
+
+    if (scene.invite?.hash !== digest) {
+      this.reject(client, 'expired')
+      return
+    }
+
+    // Первое явное подключение расходует QR даже при отказе или обрыве.
+    const { until } = scene.invite
+    scene.invite = undefined
+    this.wait(scene, client, 'phone', until)
+  }
+
+  private wait(scene: Scene, client: Client, role: Peer, until: number, bindingHash?: string) {
+    const check = { id: id(), phrase: phrase() }
+    scene.waiting[role] = { client, check, until, bindingHash }
+    this.members.set(client, { scene, role })
+    client.send({ type: 'pending', phrase: check.phrase })
+    report(scene)
+  }
+
+  private approve(scene: Scene, client: Client, role: Peer, recovery?: string) {
+    delete scene.waiting[role]
+    this.members.set(client, { scene, role })
+    scene[role] = client
+    if (role === 'phone') {
+      const token = recovery ?? key()
+      scene.recovery = { hash: hash(token), until: Infinity }
+      client.send({ type: 'approved', recovery: token })
+    } else {
+      client.send({ type: 'approved' })
+    }
+    newPair(scene, this.now())
+  }
+
+  private revoke(scene: Scene, role: Peer, code: Problem = 'revoked') {
+    if (role === 'phone') {
+      scene.invite = undefined
+      scene.recovery = undefined
+    }
+
+    const client = scene[role] ?? scene.waiting[role]?.client
+    if (client) {
+      this.reject(client, code)
+    } else {
+      report(scene)
+    }
+  }
+
+  private control(scene: Scene, client: Client, message: Action) {
+    const { saved } = scene
+    switch (message.type) {
+      case 'set':
+        if (message.character !== saved.character) {
+          this.persist(scene, { ...saved, character: message.character })
+        }
+        announce(scene)
+        return
+      case 'invite': {
+        if (scene.phone) {
+          client.send({ type: 'error', code: 'busy' })
+          return
+        }
+
+        this.revoke(scene, 'phone')
+        const token = key()
+        scene.invite = { hash: hash(token), until: this.now() + inviteMs }
+        client.send({ type: 'invite', key: token, ttl: inviteMs })
+        return
+      }
+      case 'decide': {
+        const { role } = message
+        const candidate = scene.waiting[role]
+        if (candidate?.check.id !== message.id) {
+          client.send({ type: 'error', code: 'expired' })
+          return
+        }
+        if (!message.accept) {
+          this.reject(candidate.client, 'denied')
+          return
+        }
+
+        if (role === 'viewer') {
+          this.persist(scene, { ...saved, bindingHash: candidate.bindingHash! })
+        }
+        this.approve(scene, candidate.client, role)
+        return
+      }
+      case 'rotate': {
+        const viewerKey = key()
+        this.persist(scene, { ...saved, viewerHash: hash(viewerKey), bindingHash: null })
+        this.revoke(scene, 'viewer')
+        client.send({ type: 'rotated', viewerKey })
+        return
+      }
+      case 'revoke':
+        if (message.role === 'viewer') {
+          this.persist(scene, { ...saved, viewerHash: null, bindingHash: null })
+        }
+        this.revoke(scene, message.role)
+        return
+      case 'delete':
+        this.store.remove(saved.id)
+        this.scenes.delete(saved.id)
+        this.reject(client, 'revoked')
+        this.revoke(scene, 'phone')
+        this.revoke(scene, 'viewer')
+        return
+      default:
+        this.reject(client, 'denied')
+    }
+  }
+
+  private route(scene: Scene, client: Client, role: Peer, message: Action) {
+    if (message.type === 'retry') {
+      newPair(scene, this.now())
+      return
+    }
+    if (!('session' in message)) {
+      this.reject(client, 'denied')
+      return
+    }
+
+    const pair = scene.pair
+    if (!pair || pair.id !== message.session) return
+
+    if (message.type === 'lease') {
+      pair.until[role] = this.now() + leaseMs
+      client.send({ type: 'lease', session: pair.id, nonce: message.nonce })
+    } else if (message.type === 'status') {
+      if (pair.connected[role] === message.connected) return
+
+      pair.connected[role] = message.connected
+      report(scene)
+    } else {
+      const { type } = message.description
+      if (type !== pair.next || (role === 'phone') !== (type === 'offer')) {
+        this.reject(client, 'invalid')
+        return
+      }
+
+      pair.next = type === 'offer' ? 'answer' : null
+      const other = role === 'phone' ? scene.viewer : scene.phone
+      other!.send(message)
+    }
+  }
+}
