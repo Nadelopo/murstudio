@@ -21,7 +21,10 @@ const headers = {
 
 export default defineConfig({
   plugins: [vue(), outputPlugin()],
-  server: { host: 'localhost', headers },
+  server: {
+    host: 'localhost', headers,
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem,key,pfx}', '**/.git/**', '**/.murstudio/**'] },
+  },
   preview: { host: 'localhost', headers, cors: false },
   worker: { format: 'es' },
   build: { target: 'es2022', assetsInlineLimit: 0 },
