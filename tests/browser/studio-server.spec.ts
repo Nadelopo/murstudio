@@ -104,16 +104,25 @@ function launch(port: number, mobile: string, profile?: string) {
     async stop() {
       // На Windows child.kill('SIGINT') уничтожает процесс без вызова обработчика.
       // Закрытие IPC запускает тот же shutdown, что и Ctrl+C.
-      if (child.connected) {
-        child.disconnect()
-      }
+      const alive = () => child.exitCode === null && child.signalCode === null
+      // Только тест с профилем на диске запускает фоновый Chrome. Playwright
+      // даёт браузеру до 30 с на завершение, затем убирает временный профиль.
+      const timeout = profile ? 40_000 : 8_000
+      const signal = AbortSignal.timeout(timeout)
       try {
-        await expect.poll(() => child.exitCode, { timeout: 8000 }).not.toBeNull()
-        return child.exitCode
-      } finally {
-        if (child.exitCode === null) {
-          child.kill()
+        if (alive()) {
+          const exit = once(child, 'exit', { signal })
+          if (child.connected) child.disconnect()
+          await exit
         }
+        expect(child.signalCode, 'Процесс завершился по сигналу').toBeNull()
+        return child.exitCode
+      } catch (reason) {
+        if (!signal.aborted) throw reason
+        const stopped = log.includes('фоновый процесс остановлен')
+        throw new Error(`Студия не завершилась за ${timeout} мс. Фон ${stopped ? 'подтвердил' : 'не подтвердил'} остановку.`)
+      } finally {
+        if (alive()) child.kill()
       }
     },
   }
@@ -191,7 +200,7 @@ if (process.env.MUR_CHECK_RESTART === '1') {
     test('после перезапуска на 4173 та же ссылка и разметка восстанавливаются до открытия панели', async ({
       page, obs,
     }) => {
-      test.setTimeout(90000)
+      test.setTimeout(160_000)
       const profile = test.info().outputPath('isolated')
       mkdirSync(profile, { recursive: true })
       const root = obs.locator('#cat')
