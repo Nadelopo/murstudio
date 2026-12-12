@@ -2,7 +2,6 @@ import { test as base, expect, type BrowserContext, type Page } from '@playwrigh
 import jsQR from 'jsqr'
 
 export { expect }
-export const origin = 'https://localhost:4743'
 
 export type Open = (kind: 'panel' | 'phone' | 'obs') => Promise<Page>
 const sizes = {
@@ -25,7 +24,9 @@ declare global {
 }
 
 export const test = base.extend<{ open: Open }>({
-  open: async ({ browser }, use) => {
+  open: async ({ browser, baseURL }, use) => {
+    if (!baseURL || !/^https:\/\/localhost:474[345]$/.test(baseURL)) throw new Error('Нужен локальный стенд')
+    const origin = baseURL
     const contexts: BrowserContext[] = []
     const errors: string[] = []
     const external = new Set<string>()
@@ -89,12 +90,13 @@ export const test = base.extend<{ open: Open }>({
           return write.call(this, packet)
         }
       })
-      const page = await context.newPage()
-      page.on('pageerror', error => errors.push(kind + ' ' + error.message.slice(0, 100).replace(/[\w-]{22,}/g, '…')))
-      page.on('websocket', socket => {
-        if (socket.url() !== 'wss://localhost:4743/signal') external.add('unexpected WebSocket')
+      context.on('page', page => {
+        page.on('pageerror', error => errors.push(kind + ' ' + error.message.slice(0, 100).replace(/[\w-]{22,}/g, '…')))
+        page.on('websocket', socket => {
+          if (socket.url() !== origin.replace('https:', 'wss:') + '/signal') external.add('unexpected WebSocket')
+        })
       })
-      return page
+      return context.newPage()
     })
     for (const context of contexts) await context.close()
     expect(errors).toEqual([])
@@ -117,13 +119,13 @@ export async function makeScene(panel: Page, name = 'Картошка') {
 export async function copySource(panel: Page) {
   await btn(panel, 'Скопировать ссылку OBS').click()
   const url = await panel.evaluate(() => window.networkTest.copied)
-  checkLink(url, '/obs')
+  checkLink(panel, url, '/obs')
   return url
 }
 
-function checkLink(url: string, pathname: string) {
+function checkLink(panel: Page, url: string, pathname: string) {
   const match = new URL(url)
-  expect(match.origin === origin && match.pathname === pathname && !match.search &&
+  expect(match.origin === new URL(panel.url()).origin && match.pathname === pathname && !match.search &&
     /^#[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{43}$/.test(match.hash)).toBe(true)
 }
 
@@ -147,7 +149,7 @@ export async function invite(panel: Page) {
   })
   const code = jsQR(new Uint8ClampedArray(Buffer.from(rgba.data, 'base64')), rgba.w, rgba.h)
   if (!code) throw new Error('Нарисованный QR нечитаем')
-  checkLink(code.data, '/phone')
+  checkLink(panel, code.data, '/phone')
   return code.data
 }
 
