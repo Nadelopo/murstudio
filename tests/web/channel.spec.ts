@@ -28,19 +28,23 @@ test('при отсутствии WebRTC панель объясняет сбо�
   expect(await phone.evaluate(() => window.networkTest.inputCalls)).toBe(0)
 })
 
-test('настоящий DataChannel доставляет задержанный кадр, но тот не оживляет рисунок', async ({ open }) => {
+test('вывод отбрасывает запоздалый кадр и гасит свежую позу при тишине в DataChannel', async ({ open }) => {
   test.setTimeout(40000)
   const { panel, phone, obs } = await cameraPair(open)
   await panel.close()
   await obs.evaluate(() => {
     document.body.dataset.opened = 'no'
+    let arrived = 0
     const proto = RTCDataChannel.prototype
     const original = proto.send
     proto.send = new Proxy(original, {
       apply(send, channel: RTCDataChannel, args) {
         proto.send = original
         channel.addEventListener('message', event => {
-          if (JSON.parse(event.data).kind === 'pose') document.body.dataset.received = 'yes'
+          if (JSON.parse(event.data).kind === 'pose') {
+            arrived = performance.now()
+            document.body.dataset.received = 'yes'
+          }
         })
         document.body.dataset.listening = 'yes'
         return Reflect.apply(send, channel, args)
@@ -48,17 +52,25 @@ test('настоящий DataChannel доставляет задержанный
     })
     const mouth = document.querySelector('#mouth-opening')!
     new MutationObserver(() => {
-      if (mouth.getAttribute('display') === 'inline') document.body.dataset.opened = 'yes'
+      const state = document.body.dataset
+      if (mouth.getAttribute('display') === 'inline') state.opened = 'yes'
+      else if (state.opened === 'yes' && !state.clearedMs) state.clearedMs = String(performance.now() - arrived)
     }).observe(mouth, { attributeFilter: ['display'] })
   })
   await phone.evaluate(() => {
     let delayed = false
+    let allowOne = false
     const proto = RTCDataChannel.prototype
     const original = proto.send
     proto.send = new Proxy(original, {
       apply(send, channel, args) {
         const packet = JSON.parse(args[0])
+        if (packet.kind === 'lost') return
         if (packet.kind !== 'pose') return Reflect.apply(send, channel, args)
+        if (allowOne && packet.pose.jaw > 0.3) {
+          allowOne = false
+          return Reflect.apply(send, channel, args)
+        }
         if (!delayed && packet.pose.jaw > 0.3) {
           delayed = true
           setTimeout(() => {
@@ -69,6 +81,7 @@ test('настоящий DataChannel доставляет задержанный
         }
       },
     })
+    window.addEventListener('one-pose', () => { allowOne = true }, { once: true })
     window.addEventListener('resume-pose', () => { proto.send = original }, { once: true })
   })
   await expect(obs.locator('body')).toHaveAttribute('data-listening', 'yes')
@@ -77,7 +90,18 @@ test('настоящий DataChannel доставляет задержанный
   await expect(phone.locator('body')).toHaveAttribute('data-delivered', 'yes')
   await expect(obs.locator('body')).toHaveAttribute('data-received', 'yes')
   await expect(obs.locator('body')).toHaveAttribute('data-opened', 'no')
-  await phone.evaluate(() => window.dispatchEvent(new Event('resume-pose')))
+  // В канал попадает ровно одна свежая поза. Остальные позы и lost
+  // задерживаем, чтобы сброс сработал от таймера самого вывода.
+  await phone.evaluate(() => window.dispatchEvent(new Event('one-pose')))
   await expect(obs.locator('body')).toHaveAttribute('data-opened', 'yes')
+  await expect(obs.locator('body')).toHaveAttribute('data-cleared-ms', /\d+/)
+  const duration = Number(await obs.locator('body').getAttribute('data-cleared-ms'))
+  console.info('Сброс после получения кадра, мс', duration.toFixed(1))
+  expect(duration).toBeGreaterThan(0)
+  expect(duration).toBeLessThanOrEqual(300)
+  await expect(obs.locator('#mouth-opening')).toHaveAttribute('display', 'none')
+  await expect(phone.getByRole('status')).toHaveText('Подключено')
+  await phone.evaluate(() => window.dispatchEvent(new Event('resume-pose')))
+  await expect(obs.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
   await btn(phone, 'Стоп').click()
 })
