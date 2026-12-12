@@ -42,6 +42,7 @@ const control = useOutput(settings, view, {
   },
 })
 const { available, transmitting, viewers, starting, locked, error: outputError } = control
+const disconnected = computed(() => !available.value && (transmitting.value || starting.value))
 let list: ReturnType<typeof createDeviceList>
 let root: SVGSVGElement
 let studio: ReturnType<typeof createStudio>
@@ -54,6 +55,7 @@ const labels = {
   requesting: 'Подключение…',
 }
 const status = computed(() => {
+  if (disconnected.value) return 'Нет связи'
   if (starting.value) return 'Подключение OBS…'
   if (frozen.value) return 'Кадр завис'
 
@@ -67,6 +69,7 @@ const status = computed(() => {
 async function selectMode(mode: Mode) {
   if (locked.value || mode === view.value.mode) return
 
+  if (!transmitting.value) outputError.value = ''
   if (transmitting.value) {
     const { source } = view.value
     if (source === 'demo' || (source === 'camera' && mode !== 'voice')) {
@@ -82,6 +85,7 @@ async function selectMode(mode: Mode) {
 async function toggle() {
   if (locked.value) return
 
+  if (!transmitting.value) outputError.value = ''
   const { source } = view.value
   if (transmitting.value && !await control.stop()) return
 
@@ -95,6 +99,7 @@ async function toggle() {
 async function demo() {
   if (locked.value) return
 
+  if (!transmitting.value) outputError.value = ''
   const isDemo = view.value.source === 'demo'
   if (transmitting.value && !await control.stop()) return
 
@@ -118,6 +123,7 @@ function calibrate() {
 function selectDevice(key: keyof DeviceSettings, value: string) {
   if (locked.value || transmitting.value || settings.devices[key] === value) return
 
+  outputError.value = ''
   settings.devices[key] = value
   const { source } = view.value
   if (source === 'camera' || source === 'microphone') {
@@ -219,7 +225,7 @@ onBeforeUnmount(() => {
       <ModeSwitch :mode="view.mode" @select="selectMode" />
       <button class="obs-button" aria-label="Вывод в OBS" aria-haspopup="dialog" title="Настроить вывод в OBS" @click="output?.showModal()">
         <MonitorPlay aria-hidden="true" />
-        {{ transmitting ? 'OBS включён' : 'Вывод в OBS' }}
+        {{ disconnected ? 'Нет связи' : transmitting ? 'OBS включён' : 'Вывод в OBS' }}
       </button>
     </header>
 

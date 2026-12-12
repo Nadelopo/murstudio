@@ -41,7 +41,7 @@ export type Readings = {
 }
 
 export type Packet = { frame: SceneFrame; readings: Readings }
-export type Report = { viewers: number; config: OutputConfig | null; error: string; busy: boolean }
+export type Report = { revision: string; viewers: number; config: OutputConfig | null; error: string; busy: boolean }
 export type Owner = {
   start(options: Launch): Promise<void>
   update(command: LiveCommand): void

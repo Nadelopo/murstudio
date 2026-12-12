@@ -60,11 +60,14 @@ function select(key: keyof DeviceSettings, event: Event) {
         <select :value="selected" :aria-label="audio ? 'Микрофон' : 'Камера'" :disabled="pending || locked || transmitting"
           :title="transmitting ? 'Для смены устройства остановите вывод в OBS' : activeLabel || 'После выдачи разрешения появятся названия устройств'"
           @change="select(deviceKey, $event)">
-          <option value="">{{ live && !selected && activeLabel ? activeLabel : 'По умолчанию' }}</option>
-          <option v-if="missing" :value="selected">{{ activeLabel || 'Нет в списке' }}</option>
-          <option v-for="(device, i) of options" :key="device.deviceId" :value="device.deviceId">
-            {{ device.label || (audio ? 'Микрофон ' : 'Камера ') + (i + 1) }}
-          </option>
+          <option v-if="transmitting && live" :value="selected">{{ activeLabel }}</option>
+          <template v-else>
+            <option value="">{{ live && !selected && activeLabel ? activeLabel : 'По умолчанию' }}</option>
+            <option v-if="missing" :value="selected">{{ activeLabel || 'Нет в списке' }}</option>
+            <option v-for="(device, i) of options" :key="device.deviceId" :value="device.deviceId">
+              {{ device.label || (audio ? 'Микрофон ' : 'Камера ') + (i + 1) }}
+            </option>
+          </template>
         </select>
         <ChevronDown aria-hidden="true" />
       </label>

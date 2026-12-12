@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import type { Plugin, PreviewServer } from 'vite'
 import type { Command, OutputConfig, Packet, Report } from '../src/obs/protocol'
 import { background, type Background } from './background'
@@ -32,13 +33,13 @@ function attach(server: PreviewServer) {
   let config: OutputConfig | null = null
   let busy = false
   let changing = false
-  let error = ''
   let unattended: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
-  let revision = 0
+  let revision = randomUUID()
+  let updates = Promise.resolve()
 
-  function report() {
-    const status: Report = { viewers: views.size, busy, config, error }
+  function report(error = '') {
+    const status: Report = { revision, viewers: views.size, busy, config, error }
     for (const panel of panels) send(panel, 'status', status)
   }
 
@@ -59,20 +60,20 @@ function attach(server: PreviewServer) {
   async function stop(reason = '') {
     if (closing) return closing
 
-    revision++
+    revision = randomUUID()
     clearTimeout(unattended)
     clearTimeout(deadline)
     const previous = session
     session = null
     config = null
-    error = reason
     busy = false
     changing = false
     clear()
     closing = previous?.close() ?? Promise.resolve()
     await closing
     closing = null
-    report()
+    // Ошибка относится к текущему показу. Новые вкладки начинают с чистой панели.
+    report(reason)
     if (previous && !test) console.log('  OBS · фоновый процесс остановлен.')
   }
 
@@ -93,21 +94,25 @@ function attach(server: PreviewServer) {
     }
   }
 
-  async function command(cmd: Command, port: number) {
+  async function command(cmd: Command, port: number, expected: string | string[] | undefined) {
+    // У каждого запуска свой идентификатор. Вчерашняя команда со старой
+    // вкладки не должна включить маски в новой сессии или остановить её.
+    if (expected !== revision) throw new Error('Показ уже изменился. Проверьте текущий режим.')
+
     if (cmd.action === 'stop') {
       await stop()
       return
     }
 
     if (cmd.action === 'start') {
-      if (closing) await closing
-      if (session || busy) throw new Error('Вывод уже запущен или запускается.')
+      if (session || busy || closing) throw new Error('Дождитесь завершения предыдущей команды.')
       if (!panels.size) throw new Error('Нет подключения к панели управления.')
       if (cmd.options.source !== 'demo' && !pin.accept(cmd.code)) {
         throw new Error('Проверьте код в окне pnpm start. Используйте последний напечатанный код.')
       }
 
-      const run = ++revision
+      revision = randomUUID()
+      const run = revision
       const current = background(port, test, packet => {
         if (run === revision) deliver(packet)
       }, message => {
@@ -115,7 +120,6 @@ function attach(server: PreviewServer) {
       })
       session = current
       busy = true
-      error = ''
       report()
       deadline = setTimeout(() => {
         if (run === revision) stop('Истекло время запуска. Проверьте устройство и повторите попытку.')
@@ -141,7 +145,6 @@ function attach(server: PreviewServer) {
     }
 
     if (!session || !config || busy) throw new Error('Вывод не активен.')
-    if (changing) throw new Error('Предыдущая команда ещё выполняется.')
     if (cmd.action === 'change') {
       if (config.source !== 'demo' && (config.source === 'microphone') !== (cmd.mode === 'voice')) {
         throw new Error('Для смены типа устройства остановите вывод.')
@@ -191,7 +194,16 @@ function attach(server: PreviewServer) {
 
     if (path === '/_mur/command') {
       response.setHeader('Content-Type', 'application/json')
-      read(request).then(cmd => command(cmd, request.socket.localPort!)).then(() => {
+      read(request).then(cmd => {
+        const apply = () => command(cmd, request.socket.localPort!, request.headers['x-murstudio-revision'])
+        if (cmd.action === 'stop' || cmd.action === 'start') return apply()
+
+        // Ползунки нескольких окон применяем последовательно. Остановка
+        // доступна сразу, даже когда передача параметров задержалась.
+        const result = updates.then(apply)
+        updates = result.catch(() => {})
+        return result
+      }).then(() => {
         response.end('{}')
       }).catch(reason => {
         response.statusCode = 400

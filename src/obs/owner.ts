@@ -1,4 +1,5 @@
 import { emptyMetrics } from '../core/metrics'
+import { uniqueInput } from '../core/devices'
 import { sanitize } from '../core/settings'
 import { cat } from '../scene/character'
 import { createStudio } from '../studio'
@@ -8,11 +9,8 @@ import type { Owner, Readings, SceneFrame } from './protocol'
 // После разрешения ищем точное совпадение имени. Молчаливая замена запрещена.
 async function resolveDevice(kind: 'camera' | 'microphone', label: string) {
   const inputs = await navigator.mediaDevices.enumerateDevices()
-  const matches = inputs.filter(d => d.kind === (kind === 'camera' ? 'videoinput' : 'audioinput') &&
-    d.label === label && d.deviceId && d.deviceId !== 'communications')
-  const physical = matches.filter(device => device.deviceId !== 'default')
-  const match = physical.length === 1 ? physical[0] : matches.length === 1 ? matches[0] : undefined
-  if (!label || !match) {
+  const match = uniqueInput(inputs, kind, label)
+  if (!match) {
     throw new Error('Не удалось однозначно определить устройство. Выберите его по имени в панели.')
   }
 

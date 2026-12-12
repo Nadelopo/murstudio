@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { constraintsFor, defaultDevices, resolutions } from '../../src/core/devices'
+import { constraintsFor, defaultDevices, resolutions, uniqueInput } from '../../src/core/devices'
 import { createDeviceList } from '../../src/media/devices'
 
 describe('Ограничения захвата', () => {
@@ -41,6 +41,60 @@ describe('Ограничения захвата', () => {
   it('не передаёт неизвестный размер в запрос доступа', () => {
     expect(constraintsFor('cutout', { ...defaultDevices(), resolution: 'bad' }))
       .toEqual(constraintsFor('cutout', defaultDevices()))
+  })
+})
+
+describe('Однозначный выбор устройства по имени', () => {
+  const mic = { kind: 'audioinput', deviceId: 'mic', label: 'USB', groupId: 'g1' } as const
+  const cam = { ...mic, kind: 'videoinput', deviceId: 'cam' } as const
+  const output = { ...mic, kind: 'audiooutput', deviceId: 'speaker' } as const
+  const alias = { ...mic, deviceId: 'default', label: 'По умолчанию — USB' }
+
+  it('выбирает точное имя входа нужного типа, даже если так же названы выход и камера', () => {
+    const entries = [output, cam, mic] as const
+    expect(uniqueInput(entries, 'camera', 'USB')).toBe(cam)
+    expect(uniqueInput(entries, 'microphone', 'USB')).toBe(mic)
+    expect(uniqueInput(entries, 'microphone', 'usb')).toBeUndefined()
+    expect(uniqueInput([cam, output], 'microphone', 'USB')).toBeUndefined()
+  })
+
+  it('не выбирает безымянные входы и устройства со скрытым ID', () => {
+    expect(uniqueInput([{ ...mic, label: '' }], 'microphone', '')).toBeUndefined()
+    expect(uniqueInput([{ ...cam, label: '  ' }], 'camera', '  ')).toBeUndefined()
+    expect(uniqueInput([{ ...mic, deviceId: '' }], 'microphone', mic.label)).toBeUndefined()
+  })
+
+  it('не выбирает один из двух одноимённых физических входов', () => {
+    const twin = { ...mic, deviceId: 'mic2', groupId: 'g2' }
+    expect(uniqueInput([mic, twin], 'microphone', mic.label)).toBeUndefined()
+    expect(uniqueInput([alias, mic, twin], 'microphone', alias.label)).toBeUndefined()
+    expect(uniqueInput([cam, { ...cam, deviceId: 'cam2' }], 'camera', cam.label)).toBeUndefined()
+  })
+
+  it.each(['default', 'communications'])('сопоставляет псевдоним %s по группе без разбора языка', deviceId => {
+    const local = { ...alias, deviceId }
+    expect(uniqueInput([local, output, cam, mic], 'microphone', local.label)).toBe(mic)
+    expect(uniqueInput([local, output, cam], 'microphone', local.label)).toBe(local)
+    expect(uniqueInput([{ ...cam, deviceId }], 'camera', cam.label)).toBeUndefined()
+  })
+
+  it('пустые группы не связывают разные устройства', () => {
+    const local = { ...alias, groupId: '' }
+    const unrelated = { ...mic, groupId: '', label: 'Другой' }
+    expect(uniqueInput([local, unrelated], 'microphone', local.label)).toBe(local)
+  })
+
+  it('предпочитает физический вход псевдониму с тем же именем и группой', () => {
+    const local = { ...alias, label: mic.label }
+    expect(uniqueInput([local, mic], 'microphone', mic.label)).toBe(mic)
+    expect(uniqueInput([mic, { ...local, groupId: 'other' }], 'microphone', mic.label)).toBeUndefined()
+  })
+
+  it('отклоняет одинаковые псевдонимы и группу с несколькими физическими входами', () => {
+    const otherAlias = { ...alias, deviceId: 'communications' }
+    const line = { ...mic, deviceId: 'line', label: 'Линейный вход' }
+    expect(uniqueInput([alias, otherAlias], 'microphone', alias.label)).toBeUndefined()
+    expect(uniqueInput([alias, mic, line], 'microphone', alias.label)).toBeUndefined()
   })
 })
 

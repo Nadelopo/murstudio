@@ -1,4 +1,6 @@
 import { computed, ref, watch, type ShallowRef } from 'vue'
+import { uniqueInput } from '../core/devices'
+import { emptyMetrics } from '../core/metrics'
 import { sanitize, type Settings } from '../core/settings'
 import type { Mode, SessionView } from '../core/session'
 import type { createStudio } from '../studio'
@@ -27,6 +29,21 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
   let nextMode: Mode | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let generation = 0
+  let revision = ''
+  let last: Report | undefined
+  let actionId = 0
+
+  function snapshot() {
+    // ID принадлежат конкретному профилю и остаются в этой вкладке.
+    const options = sanitize(settings)
+    options.devices.camera = ''
+    options.devices.microphone = ''
+    return options
+  }
+
+  function resetReadings() {
+    ui.readings({ stats: emptyMetrics(), level: 0, found: false, calibrated: false, frozen: false })
+  }
 
   function clearQueue() {
     clearTimeout(timer)
@@ -46,6 +63,12 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
   }
 
   function report(status: Report) {
+    if (revision !== status.revision) {
+      clearQueue()
+      revision = status.revision
+      if (transmitting.value) end()
+    }
+    last = status
     available.value = true
     viewers.value = status.viewers
     const wasStarting = starting.value
@@ -71,7 +94,9 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     view.value = { mode: config.mode, source: config.source, error: '', revision: view.value.revision + 1 }
     if (!changes.length) {
       restoring = true
-      Object.assign(settings, config.settings)
+      Object.assign(settings, config.settings, {
+        devices: { ...settings.devices, resolution: config.settings.devices.resolution },
+      })
       restoring = false
       nextMode = undefined
     }
@@ -85,7 +110,10 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     events = new EventSource('/_mur/panel')
     events.addEventListener('status', event => report(JSON.parse(event.data)))
     events.addEventListener('clear', () => {
-      if (transmitting.value) receiver.clear()
+      if (transmitting.value) {
+        receiver.clear()
+        resetReadings()
+      }
     })
     events.addEventListener('packet', event => {
       if (!transmitting.value) return
@@ -101,12 +129,15 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
       clearQueue()
       if (transmitting.value || starting.value) {
         receiver.clear()
-        error.value = 'Связь с выводом потеряна. Проверьте окно pnpm start.'
+        resetReadings()
+        error.value = 'Связь с выводом потеряна. Для остановки нажмите Ctrl+C в терминале pnpm start.'
       }
     }
   }
 
   function disconnect() {
+    actionId++
+    pending.value = false
     clearQueue()
     if (transmitting.value) receiver.clear()
     events?.close()
@@ -114,16 +145,23 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     available.value = false
   }
 
-  async function send(command: Command) {
+  async function send(command: Command, expected = revision) {
     try {
       const response = await fetch('/_mur/command', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Murstudio': 'panel' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Murstudio': 'panel',
+          'X-Murstudio-Revision': expected,
+        },
+        signal: AbortSignal.timeout(command.action === 'start' ? 40000 : 10000),
         body: JSON.stringify(command),
       })
       const data = await response.json()
       if (response.ok && !data.error) return true
-      error.value = data.error || 'Команда не выполнена.'
+      if (expected === revision) {
+        error.value = data.error || 'Команда не выполнена.'
+      }
     } catch {
       error.value = 'Нет связи с выводом. Проверьте окно pnpm start.'
     }
@@ -136,25 +174,45 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
       return false
     }
 
+    const ticket = ++actionId
+    const expected = revision
     pending.value = true
     error.value = ''
-    const result = await send({
-      action: 'start', code,
-      options: {
-        source, mode, label: studio.deviceLabel, settings: sanitize(settings),
-        calibration: studio.calibration,
-      },
-    })
-    pending.value = false
-    return result
+    try {
+      let label = ''
+      if (source !== 'demo') {
+        const name = studio.deviceLabel
+        const inputs = await navigator.mediaDevices.enumerateDevices()
+        if (ticket !== actionId || view.value.source !== source || studio.deviceLabel !== name ||
+          expected !== revision || !available.value) return false
+
+        const device = uniqueInput(inputs, source, name)
+        if (!device) {
+          error.value = 'Не удалось однозначно определить устройство. Проверьте подключение и совпадающие имена.'
+          return false
+        }
+        label = device.label
+      }
+      return await send({
+        action: 'start', code,
+        options: { source, mode, label, settings: snapshot(), calibration: studio.calibration },
+      }, expected)
+    } catch {
+      error.value = 'Не удалось проверить устройство. Убедитесь, что браузер видит его в списке.'
+      return false
+    } finally {
+      if (ticket === actionId) pending.value = false
+    }
   }
 
   async function stop() {
+    const ticket = ++actionId
     clearQueue()
     pending.value = true
+    const run = revision
     const result = await send({ action: 'stop' })
-    if (result && transmitting.value) end()
-    pending.value = false
+    if (result && transmitting.value && revision === run) end()
+    if (ticket === actionId) pending.value = false
     return result
   }
 
@@ -165,7 +223,15 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     const run = generation
     while (changes.length && run === generation) {
       const command = changes.shift()!
-      if (!await send(command)) break
+      if (!await send(command)) {
+        if (run === generation) {
+          const message = error.value
+          clearQueue()
+          if (last && available.value) report(last)
+          error.value = message
+        }
+        break
+      }
     }
     if (run === generation) updating = false
   }
@@ -176,7 +242,7 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     nextMode = mode
     // Не копим все промежуточные положения ползунка в очереди.
     if (changes.at(-1)?.action === 'change') changes.pop()
-    changes.push({ action: 'change', mode, settings: sanitize(settings) })
+    changes.push({ action: 'change', mode, settings: snapshot() })
     if (!updating) {
       clearTimeout(timer)
       timer = setTimeout(flush, 24)

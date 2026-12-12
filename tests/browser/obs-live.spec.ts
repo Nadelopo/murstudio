@@ -24,6 +24,10 @@ async function running(page: Page) {
 
 async function fakeMic(page: Page, label = 'Тестовый микрофон') {
   await page.addInitScript(name => {
+    Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
+      configurable: true,
+      value: async () => [{ label: name, kind: 'audioinput', deviceId: 'original-mic', groupId: 'audio' }],
+    })
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
       configurable: true,
       async value(constraints: MediaStreamConstraints) {
@@ -54,6 +58,10 @@ test('передача камеры по коду, калибровка, очи�
   await page.setViewportSize({ width: 1586, height: 992 })
   await syntheticCamera(page)
   await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
+      configurable: true,
+      value: async () => [{ label: 'Тестовая камера', kind: 'videoinput', deviceId: 'original-cam', groupId: 'usb' }],
+    })
     Object.defineProperty(MediaStreamTrack.prototype, 'label', { get: () => 'Тестовая камера' })
   })
   await open(page)
@@ -183,4 +191,11 @@ test('при потере выбранного устройства фон не 
   expect(await micState(page)).toBe('ended')
   await expect(page.locator('main')).toHaveAttribute('data-streaming', 'false')
   await expect(page.locator('main')).toHaveAttribute('data-source', 'stopped')
+  await page.keyboard.press('Escape')
+  await button(page, 'Демо').click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await open(page)
+  await button(page, 'Вывод в OBS').click()
+  await expect(button(page, 'Включить вывод')).toBeEnabled()
+  await expect(page.locator('[role="alert"]')).toHaveCount(0)
 })

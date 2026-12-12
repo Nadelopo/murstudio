@@ -70,15 +70,17 @@ defineExpose({ showModal, close })
         </button>
       </div>
       <div class="connections" :class="{ connected: available && viewers }" role="status">
-        <span v-if="manual">Нажмите Ctrl+C, чтобы скопировать адрес</span>
+        <span v-if="!available">Нет связи с сервером. Проверьте окно pnpm start.</span>
+        <span v-else-if="manual">Нажмите Ctrl+C, чтобы скопировать адрес</span>
         <span v-else-if="copied">Адрес скопирован</span>
-        <span v-else-if="!available">Нет связи с сервером. Запустите pnpm start.</span>
         <span v-else-if="viewers">Подключено источников · {{ viewers }}</span>
         <span v-else>Ожидание подключения</span>
       </div>
       <div class="output-info">
-        <h3>{{ active ? 'Вывод включён' : starting ? 'Запускаем вывод…' : 'Работа в фоне' }}</h3>
-        <p v-if="active || starting">
+        <h3 v-if="!available && (active || starting)">Состояние вывода неизвестно</h3>
+        <h3 v-else>{{ active ? 'Вывод включён' : starting ? 'Запускаем вывод…' : 'Работа в фоне' }}</h3>
+        <p v-if="!available && (active || starting)">Для остановки фонового захвата нажмите Ctrl+C в терминале pnpm start.</p>
+        <p v-else-if="active || starting">
           Оставьте открытыми источник в OBS и терминал pnpm start. Эту вкладку можно закрыть после подключения.
         </p>
         <template v-else-if="device">
