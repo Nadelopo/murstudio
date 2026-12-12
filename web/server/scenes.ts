@@ -333,6 +333,8 @@ export class Scenes {
     if (role === 'phone') {
       scene.invite = undefined
       scene.recovery = undefined
+    } else {
+      scene.phone?.send({ type: 'withdrawn' })
     }
 
     const client = scene[role] ?? scene.waiting[role]?.client

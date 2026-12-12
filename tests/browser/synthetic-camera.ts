@@ -21,9 +21,9 @@ export type CameraWindow = typeof window & { probe: Probe }
 
 // Источник входит через стандартный getUserMedia. Настоящие Worker, WebGL,
 // WASM и модель остаются в цепочке. Декодированные изображения нигде не сохраняем.
-export async function syntheticCamera(page: Page) {
-  const name = readdirSync('dist/assets').find(item => /^expressions-.*\.png$/.test(item))
-  if (!name) {
+export async function syntheticCamera(page: Page, fixtureUrl?: string) {
+  const name = fixtureUrl ? '' : readdirSync('dist/assets').find(item => /^expressions-.*\.png$/.test(item))
+  if (!fixtureUrl && !name) {
     throw new Error('В production-сборке нет синтетических снимков')
   }
 
@@ -128,7 +128,7 @@ export async function syntheticCamera(page: Page) {
         return stream
       },
     })
-  }, '/assets/' + name)
+  }, fixtureUrl || '/assets/' + name)
 }
 
 export function inspectCamera(page: Page) {

@@ -10,6 +10,7 @@ export type Phase = 'connecting' | 'pending' | 'waiting' | 'pairing' | 'live' | 
 type Events = {
   change(phase: Phase, message?: string): void
   character(id: CharacterId): void
+  withdrawn?(): void
   ready(session: string): void
   receive(data: string): void
   clear(): void
@@ -174,6 +175,11 @@ export function endpoint(initial: Login, events: Events) {
   function update(message: Notice) {
     if (finished) return
     switch (message.type) {
+      case 'withdrawn':
+        clearPair()
+        events.withdrawn?.()
+        events.change('waiting')
+        break
       case 'pending':
         pending = true
         events.change('pending', message.phrase)

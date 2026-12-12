@@ -4,7 +4,7 @@ import jsQR from 'jsqr'
 export { expect }
 export const origin = 'https://localhost:4743'
 
-type Open = (kind: 'panel' | 'phone' | 'obs') => Promise<Page>
+export type Open = (kind: 'panel' | 'phone' | 'obs') => Promise<Page>
 const sizes = {
   panel: { width: 1440, height: 900 },
   obs: { width: 900, height: 900 },

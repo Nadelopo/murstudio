@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { CircleStop, RefreshCcw, ScanFace, ShieldCheck, Smile, Smartphone } from '@lucide/vue'
+import {
+  CircleStop, EyeOff, FlipHorizontal, RefreshCcw, ScanFace, ShieldCheck, Smile, Smartphone, Video, X,
+} from '@lucide/vue'
 import { type CharacterId } from '../../src/core/characters'
 import { MotionSender } from '../shared/motion'
 import { endpoint, type Phase } from './peer'
 import { readKeys, recoveryKeys, storeRecovery } from './keys'
+import { usePhoneCamera } from './usePhoneCamera'
 import Avatar from './Avatar.vue'
 import './phone.css'
 
@@ -30,6 +33,51 @@ const paired = computed(() => ['waiting', 'pairing', 'live', 'lost'].includes(ph
 let peer: ReturnType<typeof endpoint> | undefined
 let sender: MotionSender | undefined
 let winkTimer: number | undefined
+let suspendTimer: number | undefined
+let since = 0
+
+const {
+  stream, loading, mirror, calibrated, found, frozen, message: cameraMessage,
+  devices, selected, start, stop, select, calibrate,
+} = usePhoneCamera({
+  allowed: () => phase.value === 'live',
+  pose(pose, capturedAt) {
+    if (capturedAt >= since) sender?.pose(pose, capturedAt)
+  },
+  lost() { sender?.lost() },
+})
+const cameraStatus = computed(() => {
+  if (loading.value) return 'Загружаем модель…'
+  if (frozen.value) return 'Кадр завис'
+  if (!found.value) return 'Лицо не видно'
+  return calibrated.value ? 'Откалибровано' : 'Лицо в кадре'
+})
+
+function change(next: Phase, message?: string) {
+  phase.value = next
+  note.value = message ?? ''
+  if (next === 'live') clearTimeout(suspendTimer)
+  if (!stream.value && !loading.value) return
+
+  if ((next === 'waiting' || next === 'lost') && stream.value && !loading.value) {
+    // При обновлении OBS событие закрытия RTC может прийти до ответа WSS.
+    // Для уже работающего превью даём выводу время вернуться. Передача
+    // остановлена, а выключенную камеру никогда не запускаем автоматически.
+    clearTimeout(suspendTimer)
+    suspendTimer = window.setTimeout(() => {
+      if (phase.value !== 'live') stop('Камера выключена. Дождитесь OBS и включите её снова.')
+    }, next === 'lost' ? 3000 : 8500)
+  } else if (next === 'finished' || next === 'lost' || next === 'connecting' ||
+             (next !== 'live' && loading.value)) {
+    clearTimeout(suspendTimer)
+    stop('Передача прервана. Чтобы вернуться в эфир, включите камеру снова.')
+  }
+}
+
+function finish() {
+  stop()
+  peer?.stop()
+}
 
 function join() {
   const keys = invitation ?? saved
@@ -38,12 +86,11 @@ function join() {
   if (invitation) storeRecovery(null)
   peer?.close()
   peer = endpoint({ type: invitation ? 'join' : 'resume', ...keys }, {
-    change(next, message) {
-      phase.value = next
-      note.value = message ?? ''
-    },
+    change,
+    withdrawn() { stop('Доступ прежнего источника OBS отозван. Включите камеру после подключения нового.') },
     character(id) { character.value = id },
     ready(session) {
+      since = performance.now()
       sender = new MotionSender(session, text => peer?.send(text) ?? false)
     },
     receive(data) { sender?.receive(data) },
@@ -64,6 +111,8 @@ function wink() {
 }
 
 function leave() {
+  clearTimeout(suspendTimer)
+  stop()
   peer?.close()
 }
 function restore(event: PageTransitionEvent) {
@@ -82,14 +131,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="phone">
+  <main class="phone" :class="{ active: !!stream }">
     <header>
       <span class="brand"><img src="/mark.svg" alt="" />Мурстудия</span>
       <ScanFace />
     </header>
     <div class="portrait">
       <span class="pill" :class="{ online: phase === 'live' }" role="status">{{ status }}</span>
-      <Avatar :character="character" />
+      <template v-if="stream">
+        <video :srcObject="stream" autoplay playsinline muted :class="{ mirrored: mirror }" aria-label="Превью камеры на телефоне" />
+        <span class="tracking" :class="{ warning: frozen || (!loading && !found) }">{{ cameraStatus }}</span>
+      </template>
+      <Avatar v-else :character="character" />
     </div>
     <section class="phone-controls">
       <template v-if="phase === 'initial'">
@@ -104,26 +157,54 @@ onBeforeUnmount(() => {
         <h1>Сверьте фразу</h1>
         <strong class="phrase">{{ note }}</strong>
         <p>Если в панели на компьютере та же фраза, нажмите там «Подтвердить телефон».</p>
-        <button class="soft" @click="peer?.stop()">Отмена</button>
+        <button class="soft" @click="finish">Отмена</button>
       </template>
       <template v-else-if="phase === 'finished'">
         <h1>Сеанс закрыт</h1>
         <p role="alert">{{ note }}</p>
       </template>
       <template v-else>
-        <h1>Мимика</h1>
+        <h1 v-if="!stream">Мимика</h1>
         <p v-if="phase === 'waiting'">Добавьте ссылку в источник «Браузер» и подтвердите OBS в панели на компьютере.</p>
         <template v-if="phase === 'lost'">
           <p class="error" role="alert">{{ note }}</p>
           <button class="primary" @click="peer?.retry()"><RefreshCcw /> Повторить</button>
         </template>
-        <template v-else-if="phase === 'live'">
-          <p>Проверьте связь с персонажем в OBS. Панель на компьютере уже можно закрыть.</p>
-          <button class="primary" :disabled="pressed" @click="wink"><Smile /> Подмигнуть</button>
+        <template v-else-if="phase === 'live' || stream">
+          <p v-if="cameraMessage" role="alert" class="camera-message">{{ cameraMessage }}</p>
+          <p v-else-if="phase === 'live' && !loading && !stream">Панель на компьютере можно закрыть. Оставьте эту страницу открытой.</p>
+          <div v-if="devices.length || stream" class="camera-settings">
+            <label>
+              Камера
+              <select aria-label="Камера" :disabled="loading || phase !== 'live'" :value="selected"
+                @change="select(($event.target as HTMLSelectElement).value)">
+                <option value="">Фронтальная (авто)</option>
+                <option v-if="selected && !devices.some(device => device.id === selected)" :value="selected">Недоступна</option>
+                <option v-for="device in devices" :key="device.id" :value="device.id">{{ device.name }}</option>
+              </select>
+            </label>
+            <button type="button" class="mirror" :aria-pressed="mirror" @click="mirror = !mirror">
+              <FlipHorizontal /> Зеркало
+            </button>
+          </div>
+          <button v-if="loading" class="soft" @click="stop()"><X /> Отменить включение</button>
+          <template v-else-if="stream">
+            <p v-if="phase === 'live'" class="hint">{{ frozen ? 'Изображение не меняется. Проверьте камеру.' :
+              calibrated ? 'Нейтральное положение сохранено до остановки или поворота телефона.' :
+              'Смотрите прямо, расслабьте лицо и нажмите «Калибровать».' }}</p>
+            <button class="primary" :disabled="!found || phase !== 'live'" @click="calibrate"><ScanFace /> Калибровать</button>
+          </template>
+          <template v-else-if="phase === 'live'">
+            <button class="primary" @click="start"><Video /> Включить камеру</button>
+            <button class="soft" :disabled="pressed" @click="wink"><Smile /> Подмигнуть</button>
+          </template>
         </template>
-        <button v-if="paired" class="soft stop" @click="peer?.stop()"><CircleStop /> Стоп</button>
+        <div v-if="paired" class="row">
+          <button v-if="stream && !loading" class="soft" @click="stop('Лицо скрыто, камера выключена. Для возврата включите её снова.')"><EyeOff /> Скрыть лицо</button>
+          <button class="soft stop" @click="finish"><CircleStop /> Стоп</button>
+        </div>
       </template>
-      <p class="safety"><ShieldCheck /> В OBS поступают только параметры движения. Изображение и звук остаются на телефоне.</p>
+      <p class="safety"><ShieldCheck /> {{ stream ? 'Превью видите только вы. «Стоп» завершает сеанс.' : 'В OBS идут только параметры движения. Видео остаётся на телефоне, микрофон не нужен.' }}</p>
     </section>
   </main>
 </template>
