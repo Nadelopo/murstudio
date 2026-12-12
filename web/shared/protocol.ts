@@ -10,8 +10,9 @@ export type Peer = 'phone' | 'viewer'
 export type Role = 'owner' | Peer
 export type Description = { type: 'offer' | 'answer'; sdp: string }
 export type Pending = { id: string; phrase: string }
-export type Problem = 'invalid' | 'expired' | 'busy' | 'replaced' | 'denied' | 'revoked' |
-  'stopped' | 'offline' | 'capacity' | 'unavailable'
+export const problems = ['invalid', 'expired', 'busy', 'replaced', 'denied', 'revoked',
+  'stopped', 'offline', 'capacity', 'unavailable'] as const
+export type Problem = typeof problems[number]
 
 export type Entry =
   | { type: 'create'; character: CharacterId }

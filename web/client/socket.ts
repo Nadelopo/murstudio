@@ -1,4 +1,5 @@
 import type { Entry, Notice, Problem, Request } from '../shared/protocol'
+import { validNotice } from './notice'
 
 export type Socket = {
   send(command: Request): boolean
@@ -43,7 +44,7 @@ export function connect(entry: Entry, notice: (message: Notice) => void, lost: (
     try {
       if (typeof event.data !== 'string' || event.data.length > 24 * 1024) throw new Error()
       message = JSON.parse(event.data)
-      if (!message || typeof message.type !== 'string') throw new Error()
+      if (!validNotice(entry.type, message)) throw new Error()
     } catch {
       reason = 'invalid'
       disconnected()
