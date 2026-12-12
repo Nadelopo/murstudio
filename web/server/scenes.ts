@@ -23,7 +23,7 @@ type Candidate = {
 type Pair = {
   id: string
   until: Record<Peer, number>
-  connected: Record<Peer, boolean>
+  connected: Record<Peer, boolean | null>
   next: 'offer' | 'answer' | null
 }
 
@@ -59,6 +59,9 @@ function report(scene: Scene) {
     type: 'state',
     character: scene.saved.character,
     bound: !!scene.saved.bindingHash,
+    hasLink: !!scene.saved.viewerHash,
+    resumable: !!scene.recovery && !scene.phone,
+    failed: scene.pair?.connected.phone === false || scene.pair?.connected.viewer === false,
     viewer: !!scene.viewer,
     phone: !!scene.phone,
     connected: !!scene.pair?.connected.phone && !!scene.pair?.connected.viewer,
@@ -81,7 +84,7 @@ function newPair(scene: Scene, now: number) {
   scene.pair = scene.phone && scene.viewer ? {
     id: id(),
     until: { phone: initial, viewer: initial },
-    connected: { phone: false, viewer: false },
+    connected: { phone: null, viewer: null },
     next: 'offer',
   } : undefined
   announce(scene)
@@ -183,6 +186,7 @@ export class Scenes {
     }
     if (scene.recovery && scene.recovery.until <= now) {
       scene.recovery = undefined
+      report(scene)
     }
 
     const pair = scene.pair
@@ -273,13 +277,21 @@ export class Scenes {
       return
     }
 
+    if (message.type === 'retire') {
+      // Если связь оборвалась перед остановкой, закрываем прежний сеанс
+      // по его ключу без восстановления потока и без прав на следующую пару.
+      if (scene.recovery?.hash === digest) this.revoke(scene, 'phone', 'stopped')
+      this.reject(client, 'stopped')
+      return
+    }
+
     if (message.type === 'resume') {
       if (scene.recovery?.hash !== digest) {
         this.reject(client, 'expired')
       } else if (scene.phone || scene.waiting.phone) {
         this.reject(client, 'busy')
       } else {
-        this.approve(scene, client, 'phone', message.key)
+        this.approve(scene, client, 'phone')
       }
       return
     }
@@ -303,12 +315,12 @@ export class Scenes {
     report(scene)
   }
 
-  private approve(scene: Scene, client: Client, role: Peer, recovery?: string) {
+  private approve(scene: Scene, client: Client, role: Peer) {
     delete scene.waiting[role]
     this.members.set(client, { scene, role })
     scene[role] = client
     if (role === 'phone') {
-      const token = recovery ?? key()
+      const token = key()
       scene.recovery = { hash: hash(token), until: Infinity }
       client.send({ type: 'approved', recovery: token })
     } else {

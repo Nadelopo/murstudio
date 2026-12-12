@@ -15,7 +15,7 @@ export type Problem = 'invalid' | 'expired' | 'busy' | 'denied' | 'revoked' |
 
 export type Entry =
   | { type: 'create'; character: CharacterId }
-  | { type: 'owner' | 'join' | 'resume'; scene: string; key: string }
+  | { type: 'owner' | 'join' | 'resume' | 'retire'; scene: string; key: string }
   | { type: 'viewer'; scene: string; key: string; binding: string }
 
 export type Action =
@@ -33,6 +33,9 @@ export type Overview = {
   type: 'state'
   character: CharacterId
   bound: boolean
+  hasLink: boolean
+  resumable: boolean
+  failed: boolean
   viewer: boolean
   phone: boolean
   connected: boolean
@@ -41,6 +44,7 @@ export type Overview = {
 }
 
 export type Notice =
+  | { type: 'pulse' }
   | { type: 'created'; scene: string; ownerKey: string; viewerKey: string }
   | { type: 'invite'; key: string; ttl: number }
   | { type: 'rotated'; viewerKey: string }

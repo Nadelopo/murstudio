@@ -19,6 +19,7 @@ function isRequest(input: unknown): input is Request {
     case 'owner':
     case 'viewer':
     case 'join':
+    case 'retire':
     case 'resume':
       return valid(obj.scene, idPattern) && valid(obj.key, secretPattern) &&
         (obj.type === 'viewer' ? count === 4 && valid(obj.binding, secretPattern) : count === 3)

@@ -21,7 +21,6 @@ export function useOwner() {
   let timer: number | undefined
   let expires = 0
   let deleting = false
-  let removingViewer = false
   const scene = shallowRef(ownerKeys())
   const state = shallowRef<Overview>()
   const character = ref<CharacterId>('cat')
@@ -37,6 +36,7 @@ export function useOwner() {
     if (scene.value && !state.value) return 'Связь потеряна'
     if (!state.value) return 'Предпросмотр'
     if (state.value.pendingPhone || state.value.pendingViewer) return 'Подтвердите устройство'
+    if (state.value.failed || state.value.resumable) return 'Связь потеряна'
     if (!state.value.viewer) return 'Ждём OBS'
     if (!state.value.phone) return 'Ждём телефон'
     return connected.value ? 'Подключено' : 'Проверяем связь'
@@ -59,12 +59,15 @@ export function useOwner() {
     cancelTimer()
     state.value = undefined
     waiting.value = false
-    removingViewer = false
   }
 
   function lost(code: Problem) {
     close()
-    if (code === 'revoked' || code === 'denied') persist(null)
+    if (code === 'revoked' || code === 'denied') {
+      const saved = ownerKeys()
+      if (saved && saved.scene !== scene.value?.scene) scene.value = saved
+      else persist(null)
+    }
     error.value = deleting && code === 'revoked' ? '' : errors[code]
     deleting = false
   }
@@ -79,9 +82,8 @@ export function useOwner() {
         state.value = message
         character.value = message.character
         if (message.pendingPhone || message.phone) cancelTimer()
-        if (removingViewer && scene.value && !message.bound && !message.viewer) {
+        if (!message.hasLink && scene.value?.viewerKey) {
           persist({ ...scene.value, viewerKey: null })
-          removingViewer = false
         }
         break
       case 'rotated':
@@ -99,7 +101,6 @@ export function useOwner() {
         }, 200)
         break
       case 'error':
-        removingViewer = false
         deleting = false
         error.value = errors[message.code]
         break
@@ -111,6 +112,7 @@ export function useOwner() {
     deleting = false
     error.value = ''
     waiting.value = true
+    if (!storageError.value) scene.value = ownerKeys()
     const saved = scene.value
     socket = connect(saved ? { type: 'owner', scene: saved.scene, key: saved.ownerKey }
       : { type: 'create', character: character.value }, update, lost)
@@ -119,10 +121,7 @@ export function useOwner() {
   function send(command: Action) {
     error.value = ''
     if (command.type === 'delete') deleting = true
-    if (command.type === 'revoke') {
-      if (command.role === 'viewer') removingViewer = true
-      else cancelTimer()
-    }
+    if (command.type === 'revoke' && command.role === 'phone') cancelTimer()
     if (!socket?.send(command)) lost('offline')
   }
 

@@ -69,11 +69,14 @@ export function attach(server: Server, origin: URL, scenes: Scenes) {
   const ping = setInterval(() => {
     for (const socket of sockets.clients) {
       if (!alive.delete(socket)) socket.terminate()
-      else if (socket.readyState === WebSocket.OPEN) socket.ping()
+      else if (socket.readyState === WebSocket.OPEN) {
+        socket.ping()
+        socket.send('{"type":"pulse"}')
+      }
     }
     attempts.sweep(performance.now())
     creations.sweep(performance.now())
-  }, 8000)
+  }, 4000)
   return () => {
     clearInterval(timer)
     clearInterval(ping)

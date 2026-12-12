@@ -137,9 +137,14 @@ function confirm() {
               </div>
             </template>
             <template v-else-if="state.phone">
-              <p v-if="connected">Можно закрыть эту вкладку. На телефоне оставьте страницу открытой.</p>
+              <p v-if="state.failed">Связь потеряна. Проверьте общую сеть Wi-Fi и нажмите «Повторить» на телефоне.</p>
+              <p v-else-if="connected">Можно закрыть эту вкладку. На телефоне оставьте страницу открытой.</p>
               <p v-else>{{ state.viewer ? 'Если связь не появится, проверьте общую сеть Wi-Fi и повторите на телефоне.' : 'Телефон готов. Ждём источник OBS.' }}</p>
               <button class="soft" @click="ask('phone')"><Unplug /> Отключить телефон</button>
+            </template>
+            <template v-else-if="state.resumable">
+              <p>Телефон отключился. Он может вернуться в течение двух минут. Для другого телефона отзовите доступ.</p>
+              <button class="soft" @click="ask('phone')"><Unplug /> Отозвать доступ телефона</button>
             </template>
             <Invite v-else-if="invitation" :url="invitation" :seconds="seconds" @cancel="send({ type: 'revoke', role: 'phone' })" />
             <template v-else>

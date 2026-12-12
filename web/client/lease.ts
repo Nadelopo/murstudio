@@ -13,7 +13,7 @@ export class Lease {
   }
 
   request(now: number) {
-    if (now >= this.deadline) return null
+    if (!Number.isFinite(now) || now >= this.deadline) return null
     const nonce = ++this.issued
     this.requests.set(nonce, now)
     return nonce
@@ -21,7 +21,7 @@ export class Lease {
 
   accept(nonce: number, now: number) {
     const sent = this.requests.get(nonce)
-    if (sent === undefined || nonce <= this.acknowledged || now >= this.deadline ||
+    if (!Number.isFinite(now) || sent === undefined || nonce <= this.acknowledged || now >= this.deadline ||
         sent > now || sent + leaseMs <= now) return false
 
     for (const id of this.requests.keys()) {

@@ -8,6 +8,7 @@ const valid = [
   { type: 'create', character: 'cat' }, { type: 'set', character: 'frog' },
   { type: 'viewer', scene, key, binding: key }, { type: 'owner', scene, key },
   { type: 'join', scene, key }, { type: 'resume', scene, key },
+  { type: 'retire', scene, key },
   { type: 'invite' }, { type: 'rotate' }, { type: 'retry' }, { type: 'delete' }, { type: 'stop' },
   { type: 'decide', role: 'viewer', id: scene, accept: true }, { type: 'revoke', role: 'phone' },
   { type: 'lease', session: scene, nonce: 0 }, { type: 'status', session: scene, connected: false },

@@ -9,7 +9,7 @@ export function connect(entry: Entry, notice: (message: Notice) => void, lost: (
   const ws = new WebSocket('wss://' + location.host + '/signal')
   let done = false
   let reason: Problem = 'offline'
-  const timeout = window.setTimeout(disconnected, 8500)
+  let timeout = window.setTimeout(disconnected, 9000)
 
   function disconnected() {
     if (done) return
@@ -26,9 +26,11 @@ export function connect(entry: Entry, notice: (message: Notice) => void, lost: (
   function close() {
     done = true
     clearTimeout(timeout)
+    window.removeEventListener('offline', disconnected)
     ws.close()
   }
 
+  window.addEventListener('offline', disconnected)
   ws.onopen = () => {
     if (!done) send(entry)
   }
@@ -36,6 +38,7 @@ export function connect(entry: Entry, notice: (message: Notice) => void, lost: (
     if (done) return
 
     clearTimeout(timeout)
+    timeout = window.setTimeout(disconnected, 10000)
     let message: Notice
     try {
       if (typeof event.data !== 'string' || event.data.length > 24 * 1024) throw new Error()
@@ -47,6 +50,7 @@ export function connect(entry: Entry, notice: (message: Notice) => void, lost: (
       return
     }
 
+    if (message.type === 'pulse') return
     if (message.type === 'error') {
       reason = message.code
       // При ошибке действия владелец сохраняет соединение и может повторить запрос.

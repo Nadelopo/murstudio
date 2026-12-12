@@ -207,6 +207,36 @@ describe('Одноразовый QR и окно подтверждения', () 
 })
 
 describe('Действующая пара и отзыв', () => {
+  it('показывает сбой, потерю телефона и возможность отозвать временное право', () => {
+    const { server, owner, paired } = setup()
+    const { phone, session, resume } = paired()
+    expect(owner.read('state').failed).toBe(false)
+    phone.act({ type: 'status', session, connected: false })
+    expect(owner.read('state').failed).toBe(true)
+    phone.close()
+    expect(owner.read('state').resumable).toBe(true)
+    owner.act({ type: 'revoke', role: 'phone' })
+    expect(owner.read('state').resumable).toBe(false)
+    new Socket(server).act(resume).rejected('expired')
+  })
+
+  it('после обрыва завершает сеанс без включения передачи, не задевая новый сеанс', () => {
+    const { server, owner, paired } = setup()
+    const { phone, resume } = paired()
+    phone.close()
+    const next = new Socket(server).act(resume)
+    const fresh = next.read('approved').recovery!
+    expect(fresh).not.toBe(resume.key)
+    new Socket(server).act({ ...resume, type: 'retire' }).rejected('stopped')
+    expect(next.closed).toBe(false)
+    next.close()
+    const cancel = new Socket(server).act({ ...resume, type: 'retire', key: fresh })
+    cancel.rejected('stopped')
+    expect(cancel.inbox.map(item => item.type)).toEqual(['error'])
+    expect(owner.read('state').resumable).toBe(false)
+    new Socket(server).act({ ...resume, key: fresh }).rejected('expired')
+  })
+
   it('сохраняет канал без панели, маршрутизирует только текущую пару, не отдаёт сигналы владельцу', () => {
     const { server, owner, paired, control } = setup()
     const { phone, obs, session } = paired()

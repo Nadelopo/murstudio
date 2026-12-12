@@ -42,6 +42,22 @@ export function endpoint(initial: Login, events: Events) {
   let live = false
   let finished = false
   let pending = false
+  let stopping: Keys | undefined
+  let cancelUntil = 0
+
+  function retire() {
+    disconnect()
+    if (!stopping || performance.now() >= cancelUntil) return
+    events.change('finished', 'На телефоне всё остановлено. После обрыва право возврата истечёт в течение двух минут. Его можно отозвать в панели.')
+    socket = connect({ ...stopping, type: 'retire' }, () => {}, code => {
+      if (code === 'offline') {
+        retryTimer = window.setTimeout(retire, 4000)
+      } else {
+        stopping = undefined
+        events.change('finished', explain.stopped)
+      }
+    })
+  }
 
   function clearPair() {
     clearInterval(renew)
@@ -64,7 +80,14 @@ export function endpoint(initial: Login, events: Events) {
 
   function lost(code: Problem) {
     disconnect()
-    if (finished) return
+    if (finished) {
+      if (code === 'offline' && stopping) retire()
+      else {
+        stopping = undefined
+        events.change('finished', explain.stopped)
+      }
+      return
+    }
     const resume = login.type !== 'join' && (code === 'busy' || code === 'offline' || code === 'unavailable')
     const retryJoin = login.type === 'join' && !pending && code === 'offline'
     if (resume || retryJoin) {
@@ -149,6 +172,7 @@ export function endpoint(initial: Login, events: Events) {
   }
 
   function update(message: Notice) {
+    if (finished) return
     switch (message.type) {
       case 'pending':
         pending = true
@@ -189,9 +213,19 @@ export function endpoint(initial: Login, events: Events) {
     close: disconnect,
     stop() {
       finished = true
+      clearTimeout(retryTimer)
+      clearPair()
       if (role === 'phone') {
         storeRecovery(null)
-        socket?.send({ type: 'stop' })
+        if (login.type === 'resume') {
+          stopping = { scene: login.scene, key: login.key }
+          cancelUntil = performance.now() + 120000
+          if (socket?.send({ type: 'stop' })) {
+            events.change('finished', 'Камера выключена. Завершаем сеанс…')
+            retryTimer = window.setTimeout(retire, 2500)
+          } else retire()
+          return
+        }
       }
       disconnect()
       events.change('finished', explain.stopped)

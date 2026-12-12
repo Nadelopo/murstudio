@@ -3,6 +3,13 @@ import { readKeys } from '../../web/client/keys'
 import { Lease } from '../../web/client/lease'
 
 describe('Срок доступа к сцене', () => {
+  it('не принимает некорректное время', () => {
+    const lease = new Lease(0)
+    expect(lease.request(NaN)).toBeNull()
+    expect(lease.accept(lease.request(0)!, NaN)).toBe(false)
+    expect(lease.active(1)).toBe(false)
+  })
+
   it('до подтверждения первый запрос разрешён, передача данных закрыта', () => {
     const lease = new Lease(50)
     expect(lease.remaining(50)).toBe(3000)
