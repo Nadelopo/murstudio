@@ -46,7 +46,7 @@ describe('Телефон → OBS. Время снимка', () => {
     sender.pose(pose, capturedAt)
     step(30)
     deliver()
-    expect(paint).toHaveBeenCalledWith(pose)
+    expect(paint).toHaveBeenCalledWith(pose, performance.now() + 170)
     // Учитываются 40 мс хода ping, 60 мс распознавания и 30 мс доставки.
     step(169)
     expect(clear).not.toHaveBeenCalled()
@@ -82,7 +82,7 @@ describe('Телефон → OBS. Время снимка', () => {
     sync(90, 60)
     sender.pose(pose, phoneTime())
     deliver()
-    expect(paint).toHaveBeenCalledWith(pose)
+    expect(paint).toHaveBeenCalledWith(pose, expect.any(Number))
   })
 
   it('пакеты синхронизации, повторы и перестановка не меняют исходный срок очистки', () => {
@@ -101,7 +101,7 @@ describe('Телефон → OBS. Время снимка', () => {
     output.receive(JSON.stringify({ ...JSON.parse(second), seq: 3 }))
     output.receive(JSON.stringify({ ...JSON.parse(first), seq: 4 }))
     expect(paint).toHaveBeenCalledOnce()
-    expect(paint).toHaveBeenCalledWith({ ...pose, jaw: 0 })
+    expect(paint).toHaveBeenCalledWith({ ...pose, jaw: 0 }, expect.any(Number))
     step(217)
     expect(clear).not.toHaveBeenCalled()
     step(1)
@@ -231,7 +231,7 @@ describe('Первый клик на телефоне', () => {
     deliver()
     expect(paint).toHaveBeenCalledWith({
       x: 0, y: 0, roll: 0, blinkLeft: 1, blinkRight: 0, smileLeft: 0, smileRight: 0, jaw: 0,
-    })
+    }, performance.now() + 220)
     step(219)
     expect(clear).not.toHaveBeenCalled()
     step(1)
@@ -298,7 +298,7 @@ describe('Строгий формат числового канала', () => {
     output.receive(raw.replace('0.6', '1e500'))
     expect(paint).not.toHaveBeenCalled()
     output.receive(raw)
-    expect(paint).toHaveBeenCalledWith(pose)
+    expect(paint).toHaveBeenCalledWith(pose, expect.any(Number))
   })
 
   it('не отвечает на повреждённый или повторный ping и не синхронизируется по чужому pong', () => {

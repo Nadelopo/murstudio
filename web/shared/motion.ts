@@ -181,7 +181,7 @@ export class MotionReceiver {
   constructor(
     private readonly session: string,
     private readonly send: Send,
-    private readonly paint: (pose: FacePose) => void,
+    private readonly paint: (pose: FacePose, expires: number) => void,
     private readonly clear: () => void,
     private readonly now: () => number = clock,
   ) {}
@@ -264,7 +264,7 @@ export class MotionReceiver {
     const left = Math.floor(lifetime - age)
     const duration = event.kind === 'wink' ? Math.min(220, left) : left
     this.paintTimer = setTimeout(this.clear, duration)
-    this.paint(event.kind === 'pose' ? event.pose : winkPose)
+    this.paint(event.kind === 'pose' ? event.pose : winkPose, now + duration)
   }
 
   private invalidate() {
