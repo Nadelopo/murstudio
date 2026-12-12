@@ -6,7 +6,7 @@ export async function testCamera(page: Page) {
   // Кадры подставляются Playwright. В сборке сайта и на сервере файла нет.
   const path = '/__test/expressions.png'
   await page.route('**' + path, route => route.fulfill({ path: 'src/media/expressions.png', contentType: 'image/png' }))
-  await syntheticCamera(page, path)
+  await syntheticCamera(page, path, '#d7d4d2')
   await page.addInitScript(() => {
     const media = navigator.mediaDevices
     const get = media.getUserMedia.bind(media)
