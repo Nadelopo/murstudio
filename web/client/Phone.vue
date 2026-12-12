@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CircleStop, RefreshCcw, ScanFace, ShieldCheck, Smile, Smartphone } from '@lucide/vue'
 import { type CharacterId } from '../../src/core/characters'
+import { MotionSender } from '../shared/motion'
 import { endpoint, type Phase } from './peer'
 import { readKeys, recoveryKeys, storeRecovery } from './keys'
 import Avatar from './Avatar.vue'
@@ -27,8 +28,7 @@ const statuses = {
 const status = computed(() => statuses[phase.value])
 const paired = computed(() => ['waiting', 'pairing', 'live', 'lost'].includes(phase.value))
 let peer: ReturnType<typeof endpoint> | undefined
-let current = ''
-let seq = 0
+let sender: MotionSender | undefined
 let winkTimer: number | undefined
 
 function join() {
@@ -44,12 +44,11 @@ function join() {
     },
     character(id) { character.value = id },
     ready(session) {
-      current = session
-      seq = 0
+      sender = new MotionSender(session, text => peer?.send(text) ?? false)
     },
-    receive() {},
+    receive(data) { sender?.receive(data) },
     clear() {
-      current = ''
+      sender = undefined
       clearTimeout(winkTimer)
       pressed.value = false
     },
@@ -58,8 +57,7 @@ function join() {
 }
 
 function wink() {
-  if (pressed.value || !current) return
-  if (peer?.send(JSON.stringify({ kind: 'wink', v: 1, session: current, seq: ++seq }))) {
+  if (!pressed.value && sender?.wink()) {
     pressed.value = true
     winkTimer = window.setTimeout(() => { pressed.value = false }, 380)
   }
