@@ -58,10 +58,18 @@ export function dress(root: SVGSVGElement, id: CharacterId) {
   const plain = id === 'potato'
   root.querySelector('#brows')!.setAttribute('display', plain ? 'none' : 'inline')
   root.querySelector('#decoration')?.setAttribute('display', plain ? 'none' : 'inline')
+  for (const side of ['left', 'right']) {
+    root.querySelector('#eye-' + side + ' use')!.setAttribute('href', plain ? '#potato-eye' : '#bright-eye')
+    root.querySelector('#lid-' + side)!.setAttribute('href', plain ? '#potato-closed' : '#shut-eye')
+  }
+  // Вытянутый контур уже остальных голов. Оба слоя лица должны оставаться
+  // на кожуре даже при предельных размерах и смещениях масок.
   for (const layer of root.querySelectorAll('#features, #inserts')) {
-    if (plain) layer.setAttribute('transform', 'translate(86 84) scale(.81 .84)')
+    if (plain) layer.setAttribute('transform', 'translate(105 95) scale(.78 .82)')
     else layer.removeAttribute('transform')
   }
+  root.querySelector('#mouth')!.setAttribute('transform', plain ? 'translate(580 571)' : 'translate(584 547)')
+  root.querySelector('#lip-edge')!.setAttribute('d', plain ? 'M-55 0Q0 24 55 0' : 'M-54 4C-58 24-19 20 0 0C18 20 55 24 54 4')
   const [mid, light, tint] = palettes[id]
   const iris = root.querySelectorAll('#iris stop')
   iris[2].setAttribute('stop-color', mid)

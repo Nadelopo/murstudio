@@ -56,7 +56,9 @@ export function createScene(root: SVGSVGElement) {
     const r = Math.round(55 + right * 12)
     const yl = Math.round(4 - 15 * left)
     const yr = Math.round(4 - 15 * right)
-    const curve = 'M-' + l + ' ' + yl + 'C-' + (l + 2) + ' ' + (yl + 20) + ' -19 20 0 0' +
+    const simple = root.dataset.character === 'potato'
+    const curve = simple ? 'M-' + l + ' ' + yl + 'Q0 26 ' + r + ' ' + yr :
+      'M-' + l + ' ' + yl + 'C-' + (l + 2) + ' ' + (yl + 20) + ' -19 20 0 0' +
       'C19 20 ' + (r + 2) + ' ' + (yr + 20) + ' ' + r + ' ' + yr
     set(lips, 'd', curve)
     set(opening, 'display', height > 2 ? 'inline' : 'none')
@@ -82,7 +84,8 @@ export function createScene(root: SVGSVGElement) {
     const start = side(-1, l, yl)
     const end = side(1, r, yr)
     const half = 13 + height * 0.19
-    set(opening, 'd', 'M0 0 C' + start.join(' ') + ' Q-' + half + ' ' + bottom + ' 0 ' + bottom +
+    set(opening, 'd', simple ? curve + 'C' + r + ' ' + bottom + ' -' + l + ' ' + bottom + ' -' + l + ' ' + yl + 'Z' :
+      'M0 0 C' + start.join(' ') + ' Q-' + half + ' ' + bottom + ' 0 ' + bottom +
       ' Q' + half + ' ' + bottom + ' ' + end[2] + ' C' + end[1] + ' ' + end[0] + ' 0 0Z')
     set(tongue, 'transform', 'translate(0 ' + (11 + height * 0.23) + ') scale(1 ' + (height / 94) + ') translate(0 -32)')
   }

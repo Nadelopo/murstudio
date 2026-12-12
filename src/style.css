@@ -774,6 +774,7 @@ input[type=range]:hover::-webkit-slider-thumb {
   font-weight: 800;
 }
 .characters img { display: block; width: 100%; aspect-ratio: 1.1; }
+.characters img.tuber { width: 77%; margin: 0 auto; aspect-ratio: .847; }
 .characters button:hover { box-shadow: inset 0 0 0 2px #bc9cff; }
 .characters button[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--purple); }
 .characters .selected {

@@ -31,7 +31,7 @@ function choose(id: CharacterId) {
       <div class="characters">
         <button v-for="item in characters" :key="item.id" :aria-pressed="item.id === character"
           :style="{ '--tint': item.color }" @click="choose(item.id)">
-          <img alt="" :src="portrait(item.id)" />
+          <img alt="" :class="{ tuber: item.id === 'potato' }" :src="portrait(item.id)" />
           <span>{{ item.name }}</span>
           <Check v-if="item.id === character" class="selected" aria-hidden="true" />
         </button>

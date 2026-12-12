@@ -95,3 +95,39 @@ test('примерка при работающей камере не перео�
   expect((await canvasPixels(page)).opaque).toBe(0)
   await button(page, 'Выключить камеру').click()
 })
+
+test('края трёх масок остаются внутри вытянутого клубня при размере 130% и сдвигах ±30', async ({ page }) => {
+  await page.goto('/')
+  await button(page, 'Выбрать персонажа').click()
+  await button(page, 'Картошка').click()
+  const outside = await page.locator('#base image').evaluate(async (node: SVGImageElement) => {
+    const skin = new Image()
+    skin.src = node.href.baseVal
+    await skin.decode()
+    const canvas = new OffscreenCanvas(skin.width, skin.height)
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(skin, 0, 0)
+    const { data } = ctx.getImageData(0, 0, skin.width, skin.height)
+    const layer = document.querySelector<SVGForeignObjectElement>('#inserts')!
+    const matrix = layer.transform.baseVal.consolidate()!.matrix
+    let missed = 0
+    for (const [cx, cy, width] of [[467, 491, 183], [684, 486, 183], [583, 580, 207], [583, 595, 207]]) {
+      for (const offsetX of [-30, 30]) {
+        for (const offsetY of [-30, 30]) {
+          for (let degree = 0; degree < 360; degree++) {
+            const angle = degree * Math.PI / 180
+            const radius = width * 1.3 / 2
+            const point = new DOMPoint(cx + offsetX + Math.cos(angle) * radius,
+              cy + offsetY + Math.sin(angle) * radius * .94).matrixTransform(matrix)
+            const x = Math.round(skin.width * (point.x - node.x.baseVal.value) / node.width.baseVal.value)
+            const y = Math.round(skin.height * (point.y - node.y.baseVal.value) / node.height.baseVal.value)
+            if (!(data[4 * (y * skin.width + x) + 3] > 220)) missed++
+          }
+        }
+      }
+    }
+
+    return missed
+  })
+  expect(outside).toBe(0)
+})

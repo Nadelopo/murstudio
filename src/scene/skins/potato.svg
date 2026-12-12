@@ -1,5 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="123 134 850 822">
   <title>Картошка</title>
+  <defs>
+    <radialGradient id="potato-white" cx=".35" cy=".27" r=".75">
+      <stop stop-color="#fff"/>
+      <stop offset=".76" stop-color="#f8f2e7"/>
+      <stop offset="1" stop-color="#d4b69c"/>
+    </radialGradient>
+    <radialGradient id="potato-iris" cx=".5" cy=".76" r=".56">
+      <stop stop-color="#ae7d41"/>
+      <stop offset=".64" stop-color="#644224"/>
+      <stop offset="1" stop-color="#291a0d"/>
+    </radialGradient>
+    <g id="potato-eye">
+      <ellipse cx="0" cy="0" rx="45" ry="43" fill="#573214" opacity=".3" transform="translate(0 4)"/>
+      <ellipse rx="44" ry="42" fill="url(#potato-white)"/>
+      <circle cx="7" r="29" fill="url(#potato-iris)"/>
+      <circle cx="7" r="19" fill="#17100a"/>
+      <circle cx="0" cy="-12" r="6" fill="white"/>
+    </g>
+    <path id="potato-closed" d="M-39 4Q0 -13 39 4" stroke="#382011" stroke-width="7" fill="none"/>
+  </defs>
   <g id="body"/>
   <g id="base">
     <image x="232" y="183" width="635" height="712" preserveAspectRatio="none"/>
