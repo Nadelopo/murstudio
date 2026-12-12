@@ -114,7 +114,7 @@ export class MotionSender {
     const requested = this.pendingWink
     this.pendingWink = undefined
     if (requested !== undefined && sentAt - requested < lifetime) {
-      this.wink()
+      this.sendWink(requested)
     }
   }
 
@@ -155,6 +155,10 @@ export class MotionSender {
       return true
     }
 
+    return this.sendWink(capturedAt)
+  }
+
+  private sendWink(capturedAt: number) {
     return this.send(JSON.stringify({
       v: 1, session: this.session, kind: 'wink', seq: ++this.seq, capturedAt,
     }))
@@ -172,6 +176,7 @@ export class MotionReceiver {
   private lastSeq = 0
   private lastCapture = -Infinity
   private firstCapture = -Infinity
+  private afterReset = false
   private issued = 0
   private requests = new Map<number, number>()
   private sync?: Sync
@@ -249,7 +254,13 @@ export class MotionReceiver {
     // момент измерения в часах OBS, без допущения о симметрии сети.
     const earliest = this.sync.local + (event.capturedAt - this.sync.remote)
     const age = now - earliest
-    if (age < 0 || age >= lifetime || now - this.sync.local >= leaseMs || event.capturedAt < this.firstCapture ||
+    // До самой первой синхронизации можно нажать кнопку. Время клика при
+    // этом не сдвигается. После возврата вкладки не принимаем старые кадры,
+    // включая измерение в том же кванте часов, что и сброс.
+    const earlyClick = event.kind === 'wink' && !this.afterReset
+    if (age < 0 || age >= lifetime || now - this.sync.local >= leaseMs ||
+        (!earlyClick && event.capturedAt < this.firstCapture) ||
+        (this.afterReset && event.kind === 'pose' && event.capturedAt === this.firstCapture) ||
         event.capturedAt < this.lastCapture ||
         (event.kind === 'pose' && event.capturedAt === this.lastCapture)) return
 
@@ -278,6 +289,7 @@ export class MotionReceiver {
   reset() {
     if (this.closed) return
 
+    this.afterReset = true
     this.invalidate()
     if (this.active) {
       this.ping()

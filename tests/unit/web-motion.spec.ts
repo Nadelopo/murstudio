@@ -132,6 +132,7 @@ describe('Телефон → OBS. Время снимка', () => {
     sender.pose(pose, captured + 0.5)
     deliver()
     expect(paint).toHaveBeenCalledOnce()
+    step(1)
     sender.pose(pose, phoneTime())
     deliver()
     expect(paint).toHaveBeenCalledTimes(2)
@@ -216,7 +217,7 @@ describe('Первый клик на телефоне', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('повторяет потерянный ping, отправляет pong перед подмигиванием ровно на 220 мс', () => {
+  it('после пропуска ping сохраняет исходный срок подмигивания от нажатия', () => {
     const { sender, paint, clear, deliver, uplink, downlink } = pair()
     expect(downlink).toHaveLength(1)
     downlink.shift()
@@ -231,11 +232,38 @@ describe('Первый клик на телефоне', () => {
     deliver()
     expect(paint).toHaveBeenCalledWith({
       x: 0, y: 0, roll: 0, blinkLeft: 1, blinkRight: 0, smileLeft: 0, smileRight: 0, jaw: 0,
-    }, performance.now() + 220)
-    step(219)
+    }, performance.now() + 175)
+    step(174)
     expect(clear).not.toHaveBeenCalled()
     step(1)
     expect(clear).toHaveBeenCalledOnce()
+  })
+
+  it('не сдвигает время клика на момент согласования часов', () => {
+    const { sender, paint, downlink, deliver } = pair()
+    sender.wink()
+    step(250)
+    sender.receive(downlink.pop()!)
+    deliver()
+    step(60)
+    deliver()
+    expect(paint).not.toHaveBeenCalled()
+  })
+
+  it('отбрасывает результат занятого Worker со временем начала до reset в том же кванте', () => {
+    const { sender, sync, deliver, phoneTime, output, paint } = pair()
+    sync()
+    step(10)
+    const captured = phoneTime()
+    output.reset()
+    sync()
+    sender.pose(pose, captured)
+    deliver()
+    expect(paint).not.toHaveBeenCalled()
+    step(1)
+    sender.pose(pose, phoneTime())
+    deliver()
+    expect(paint).toHaveBeenCalledOnce()
   })
 
   it('не оживляет отложенное подмигивание после потери лица или долгого ожидания', () => {

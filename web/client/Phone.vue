@@ -56,25 +56,31 @@ const cameraStatus = computed(() => {
 function change(next: Phase, message?: string) {
   phase.value = next
   note.value = message ?? ''
-  if (next === 'live') clearTimeout(suspendTimer)
+  if (next === 'live' || next === 'finished') {
+    clearTimeout(suspendTimer)
+    suspendTimer = undefined
+  }
   if (!stream.value && !loading.value) return
 
   if ((next === 'waiting' || next === 'lost') && stream.value && !loading.value) {
     // При обновлении OBS событие закрытия RTC может прийти до ответа WSS.
     // Для уже работающего превью даём выводу время вернуться. Передача
     // остановлена, а выключенную камеру никогда не запускаем автоматически.
-    clearTimeout(suspendTimer)
+    if (suspendTimer !== undefined) return
     suspendTimer = window.setTimeout(() => {
+      suspendTimer = undefined
       if (phase.value !== 'live') stop('Камера выключена. Дождитесь OBS и включите её снова.')
-    }, next === 'lost' ? 3000 : 8500)
+    }, 8500)
   } else if (next === 'finished' || next === 'lost' || next === 'connecting' ||
              (next !== 'live' && loading.value)) {
     clearTimeout(suspendTimer)
+    suspendTimer = undefined
     stop('Передача прервана. Чтобы вернуться в эфир, включите камеру снова.')
   }
 }
 
 function finish() {
+  if (!found.value) sender?.lost()
   stop()
   peer?.stop()
 }
@@ -104,14 +110,20 @@ function join() {
 }
 
 function wink() {
-  if (!pressed.value && sender?.wink()) {
+  if (document.visibilityState === 'visible' && !pressed.value && sender?.wink()) {
     pressed.value = true
     winkTimer = window.setTimeout(() => { pressed.value = false }, 380)
   }
 }
 
+function hideWink() {
+  // Камера может быть ещё выключена, а пробное подмигивание уже ожидает ответ.
+  if (document.visibilityState !== 'visible' && pressed.value) sender?.lost()
+}
+
 function leave() {
   clearTimeout(suspendTimer)
+  suspendTimer = undefined
   stop()
   peer?.close()
 }
@@ -120,11 +132,13 @@ function restore(event: PageTransitionEvent) {
 }
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', hideWink)
   window.addEventListener('pagehide', leave)
   window.addEventListener('pageshow', restore)
 })
 onBeforeUnmount(() => {
   leave()
+  document.removeEventListener('visibilitychange', hideWink)
   window.removeEventListener('pagehide', leave)
   window.removeEventListener('pageshow', restore)
 })
