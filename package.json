@@ -1,0 +1,36 @@
+{
+  "name": "murstudio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.14.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "pnpm build && vite preview --host localhost --port 4173",
+    "dev": "vite --host localhost",
+    "build": "vite build",
+    "preview": "vite preview --host localhost --port 4173",
+    "type-check": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "pnpm type-check && pnpm test && pnpm build && pnpm test:e2e"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.0",
+    "@lucide/vue": "^1.0.0",
+    "@mediapipe/tasks-vision": "1.4.0",
+    "playwright-core": "1.66.0",
+    "vue": "^3.5.24"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "@types/node": "^24.10.0",
+    "@vitejs/plugin-vue": "^6.0.2",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.0.15",
+    "vue-tsc": "^3.1.8"
+  }
+}
