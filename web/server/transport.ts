@@ -1,18 +1,39 @@
-import type { Server } from 'node:https'
+import type { IncomingMessage, Server } from 'node:http'
+import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Client, Scenes } from './scenes'
 import { Attempts } from './limits'
 import { parseRequest } from './request'
+import { validAddress, type Access } from './site'
+import type { Request } from '../shared/protocol'
 
-export function attach(server: Server, origin: URL, scenes: Scenes) {
+// Один таймер на экземпляр Scenes, независимо от числа входов.
+export function tickScenes(scenes: Scenes) {
+  const timer = setInterval(() => scenes.tick(), 400)
+  return () => clearInterval(timer)
+}
+
+// Ограничение касается каждого входа в сцену. Дальнейшие команды Scenes
+// проверяет по привязанной к соединению роли, включая смену роли на лету.
+export function allows(access: Access, request: Request) {
+  if (access === 'web' || (!('key' in request) && request.type !== 'create')) {
+    return true
+  }
+
+  const phone = ['join', 'resume', 'retire'].includes(request.type)
+  return access === 'phone' ? phone : !phone
+}
+
+export function attach(servers: Server | Server[], origin: URL, scenes: Scenes, access: Access = 'web') {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 24 * 1024, perMessageDeflate: false })
   const attempts = new Attempts()
   const creations = new Attempts(20)
   const alive = new WeakSet<WebSocket>()
-  server.on('upgrade', (req, stream, head) => {
-    const ip = req.socket.remoteAddress
-    if (!ip || !attempts.admit(ip, performance.now()) || sockets.clients.size >= 256 ||
-        req.method !== 'GET' || req.url !== '/signal' || req.headers.host !== origin.host ||
+  let closed = false
+  function upgrade(req: IncomingMessage, stream: Duplex, head: Buffer) {
+    const ip = access === 'studio' ? 'loopback' : req.socket.remoteAddress
+    if (closed || !ip || !attempts.admit(ip, performance.now()) || sockets.clients.size >= 256 ||
+        req.method !== 'GET' || req.url !== '/signal' || !validAddress(req, origin, access) ||
         req.headers.origin !== origin.origin || req.headers['sec-websocket-protocol']) {
       stream.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
@@ -60,12 +81,20 @@ export function attach(server: Server, origin: URL, scenes: Scenes) {
         }
 
         clearTimeout(deadline)
+        if (!allows(access, msg)) {
+          client.send({ type: 'error', code: 'denied' })
+          socket.close(1008)
+          return
+        }
         scenes.receive(client, msg)
       })
     })
-  })
+  }
 
-  const timer = setInterval(() => scenes.tick(), 400)
+  for (const server of Array.isArray(servers) ? servers : [servers]) {
+    server.on('upgrade', upgrade)
+  }
+
   const ping = setInterval(() => {
     for (const socket of sockets.clients) {
       if (!alive.delete(socket)) socket.terminate()
@@ -78,7 +107,7 @@ export function attach(server: Server, origin: URL, scenes: Scenes) {
     creations.sweep(performance.now())
   }, 4000)
   return () => {
-    clearInterval(timer)
+    closed = true
     clearInterval(ping)
     for (const socket of sockets.clients) socket.terminate()
     sockets.close()

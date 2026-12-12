@@ -26,8 +26,8 @@ async function boot() {
     const { default: Phone } = await import('./Phone.vue')
     createApp(Phone, { fragment }).mount(host)
   } else {
-    const { default: Panel } = await import('./Panel.vue')
-    createApp(Panel).mount(host)
+    const { default: Admin } = await import('./Admin.vue')
+    createApp(Admin).mount(host)
   }
 }
 

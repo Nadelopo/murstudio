@@ -1,10 +1,12 @@
 import { computed, ref, watch, type ShallowRef } from 'vue'
+import { emptyWardrobe, type ArtNotice } from '../art/model'
 import { uniqueInput } from '../core/devices'
 import { emptyMetrics } from '../core/metrics'
 import { sanitize, type Settings } from '../core/settings'
 import type { Mode, SessionView } from '../core/session'
 import type { createStudio } from '../studio'
 import { createReceiver } from './receiver'
+import { listen } from './stream'
 import type { Command, LiveCommand, Packet, Readings, Report } from './protocol'
 
 type Studio = ReturnType<typeof createStudio>
@@ -12,6 +14,7 @@ type Studio = ReturnType<typeof createStudio>
 export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui: {
   readings(value: Readings): void
   label(value: string): void
+  appearance(value: ArtNotice): void
 }) {
   const available = ref(false)
   const transmitting = ref(false)
@@ -22,7 +25,8 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
   const locked = computed(() => pending.value || starting.value)
   let studio: Studio
   let receiver: ReturnType<typeof createReceiver>
-  let events: EventSource | undefined
+  let events: ReturnType<typeof listen> | undefined
+  let access = ''
   let restoring = false
   let updating = false
   let changes: LiveCommand[] = []
@@ -102,13 +106,35 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     }
   }
 
-  function connect(root: SVGSVGElement, instance: Studio) {
-    if (!import.meta.env.PROD || events) return
+  function connect(root: SVGSVGElement, instance: Studio, token: string | null = '') {
+    if (!import.meta.env.PROD || (events && access === token)) return
+
+    if (events) {
+      disconnect()
+      if (transmitting.value) {
+        end()
+      }
+      starting.value = false
+      last = undefined
+      revision = ''
+      viewers.value = 0
+    }
+    if (token === null) return
 
     studio = instance
+    access = token
     receiver = createReceiver(root, studio.scene)
-    events = new EventSource('/_mur/panel')
-    events.addEventListener('status', event => report(JSON.parse(event.data)))
+    events = listen('/_mur/panel', token)
+    events.addEventListener('wardrobe', event => {
+      const notice: ArtNotice = JSON.parse((event as MessageEvent).data)
+      if (notice.revision || notice.active) {
+        studio.resetDrawing()
+      }
+      receiver.select(settings.character)
+      receiver.wardrobe(notice)
+      ui.appearance(notice)
+    })
+    events.addEventListener('status', event => report(JSON.parse((event as MessageEvent).data)))
     events.addEventListener('clear', () => {
       if (transmitting.value) {
         receiver.clear()
@@ -118,7 +144,8 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     events.addEventListener('packet', event => {
       if (!transmitting.value) return
 
-      const { frame, readings }: Packet = JSON.parse(event.data)
+      const { frame, readings }: Packet = JSON.parse((event as MessageEvent).data)
+      if (access && frame.generation !== last?.config?.generation) return
       if (frame.mode !== view.value.mode || frame.character !== settings.character) return
 
       receiver.receive(frame)
@@ -138,14 +165,25 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
   function disconnect() {
     actionId++
     pending.value = false
+    // Поток кадров может завершиться раньше уведомления о смене владельца.
+    // Ошибка этого потока не относится к следующему подключению.
+    error.value = ''
     clearQueue()
     if (transmitting.value) receiver.clear()
     events?.close()
+    if (events && access) {
+      receiver.select(settings.character)
+      receiver.wardrobe(emptyWardrobe())
+      ui.appearance(emptyWardrobe())
+    }
     events = undefined
     available.value = false
   }
 
   async function send(command: Command, expected = revision) {
+    const stream = events
+    if (!stream) return false
+
     try {
       const response = await fetch('/_mur/command', {
         method: 'POST',
@@ -153,22 +191,29 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
           'Content-Type': 'application/json',
           'X-Murstudio': 'panel',
           'X-Murstudio-Revision': expected,
+          ...(access && { 'X-Murstudio-Access': access }),
         },
         signal: AbortSignal.timeout(command.action === 'start' ? 40000 : 10000),
         body: JSON.stringify(command),
       })
       const data = await response.json()
+      if (events !== stream) return false
       if (response.ok && !data.error) return true
       if (expected === revision) {
         error.value = data.error || 'Команда не выполнена.'
       }
     } catch {
-      error.value = 'Нет связи с выводом. Проверьте окно pnpm start.'
+      if (events === stream) {
+        error.value = 'Нет связи с выводом. Проверьте окно pnpm start.'
+      }
     }
     return false
   }
 
-  async function start(code: string) {
+  async function start(code: string, token: string) {
+    if (access !== token || !events) {
+      return false
+    }
     const { source, mode } = view.value
     if (locked.value || transmitting.value || !available.value || source === 'stopped' || source === 'requesting') {
       return false
@@ -198,7 +243,9 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
         options: { source, mode, label, settings: snapshot(), calibration: studio.calibration },
       }, expected)
     } catch {
-      error.value = 'Не удалось проверить устройство. Убедитесь, что браузер видит его в списке.'
+      if (ticket === actionId) {
+        error.value = 'Не удалось проверить устройство. Убедитесь, что браузер видит его в списке.'
+      }
       return false
     } finally {
       if (ticket === actionId) pending.value = false
@@ -254,6 +301,13 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     return flush()
   }
 
-  watch(settings, () => change(), { flush: 'sync' })
+  watch(() => [settings.voice, settings.face, settings.eyes, settings.mouth, settings.devices],
+    () => change(), { deep: true, flush: 'sync' })
+  watch(() => settings.character, () => {
+    // У приватной сцены смену пресета и фона подтверждает одна команда галереи.
+    if (!access) {
+      change()
+    }
+  }, { flush: 'sync' })
   return { connect, disconnect, available, transmitting, viewers, starting, locked, error, start, stop, change, calibrate }
 }

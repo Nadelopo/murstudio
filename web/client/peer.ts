@@ -1,5 +1,5 @@
 import type { CharacterId } from '../../src/core/characters'
-import { pingMs, type Notice, type Peer, type Problem } from '../shared/protocol'
+import { pingMs, type CameraStatus, type Notice, type Peer, type Problem, type SourceState } from '../shared/protocol'
 import { Lease } from './lease'
 import { createRtc } from './rtc'
 import { connect, type Socket } from './socket'
@@ -8,11 +8,16 @@ import { storeRecovery, type Keys } from './keys'
 type Login = ({ type: 'viewer'; binding: string } | { type: 'join' | 'resume' }) & Keys
 export type Phase = 'connecting' | 'pending' | 'waiting' | 'pairing' | 'live' | 'lost' | 'finished'
 type Events = {
+  camera?(): CameraStatus
+  access?(token: string): void
+  source?(state: SourceState): void
   change(phase: Phase, message?: string): void
   character(id: CharacterId): void
   withdrawn?(): void
   ready(session: string): void
   receive(data: string): void
+  binary?(data: ArrayBuffer): void
+  fragments?(ready: boolean): void
   clear(): void
 }
 
@@ -78,6 +83,7 @@ export function endpoint(initial: Login, events: Events) {
     clearTimeout(retryTimer)
     socket?.close()
     socket = undefined
+    events.access?.('')
     clearPair()
   }
 
@@ -114,7 +120,12 @@ export function endpoint(initial: Login, events: Events) {
     if (live || !channelOpen || !authorized()) return
     live = true
     attempts = 0
-    socket?.send({ type: 'status', session, connected: true })
+    // Быстрое обновление OBS создаёт новую пару при работающей камере.
+    const camera = role === 'phone' ? events.camera?.() : undefined
+    if (!socket?.send({ type: 'status', session, connected: true, camera })) {
+      lost('offline')
+      return
+    }
     events.ready(session)
     events.change('live')
   }
@@ -168,6 +179,16 @@ export function endpoint(initial: Login, events: Events) {
         receive(data) {
           if (live && authorized()) events.receive(data)
         },
+        binary(data) {
+          if (live && authorized()) {
+            events.binary?.(data)
+          }
+        },
+        fragments(ready) {
+          if (live && authorized()) {
+            events.fragments?.(ready)
+          }
+        },
       })
     } catch {
       failed('В этом браузере нет WebRTC. Попробуйте обновить браузер или OBS.')
@@ -177,6 +198,15 @@ export function endpoint(initial: Login, events: Events) {
   function update(message: Notice) {
     if (finished) return
     switch (message.type) {
+      case 'access':
+        events.access?.(message.token)
+        break
+      case 'source':
+        if (message.source !== 'phone' && session) {
+          clearPair()
+        }
+        events.source?.(message)
+        break
       case 'withdrawn':
         clearPair()
         events.withdrawn?.()
@@ -198,7 +228,9 @@ export function endpoint(initial: Login, events: Events) {
         if (!message.session || message.session !== session) pair(message.session ?? '')
         break
       case 'signal':
-        if (message.session === session) void rtc?.remote(message.description)
+        if (message.session === session) {
+          rtc?.remote(message.description)
+        }
         break
       case 'lease':
         if (message.session === session && lease?.accept(message.nonce, performance.now())) {
@@ -243,8 +275,28 @@ export function endpoint(initial: Login, events: Events) {
       if (finished) return
       if (!session || !socket?.send({ type: 'retry' })) start()
     },
+    camera(value: CameraStatus) {
+      if (role !== 'phone' || !live || !authorized()) return
+
+      if (!socket?.send({ type: 'status', session, connected: true, camera: value })) {
+        lost('offline')
+      }
+    },
     send(text: string) {
       return !!(live && authorized() && rtc?.send(text))
+    },
+    openFragments() {
+      if (live && authorized()) {
+        rtc?.openFragments()
+      }
+    },
+    writable() {
+      return !!(live && authorized() && rtc?.writable())
+    },
+    sendFragments(packet: ArrayBuffer) {
+      if (live && authorized()) {
+        rtc?.sendFragments(packet)
+      }
     },
   }
 }

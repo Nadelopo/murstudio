@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Camera, CameraOff, ChevronDown, Mic, MicOff, Pause, Play, RefreshCw, X } from '@lucide/vue'
+import { Camera, CameraOff, ChevronDown, Mic, MicOff, Monitor, Pause, Play, RefreshCw, Smartphone, X } from '@lucide/vue'
 import { resolutions, type DeviceSettings } from '../core/devices'
 import type { SessionView } from '../core/session'
 
@@ -13,12 +13,14 @@ const props = defineProps<{
   locked: boolean
   transmitting: boolean
   activeLabel: string
+  phone: boolean
 }>()
 const emit = defineEmits<{
   demo: []
   toggle: []
   refresh: []
   select: [key: keyof DeviceSettings, value: string]
+  phone: [enabled: boolean]
 }>()
 
 const audio = computed(() => props.view.mode === 'voice')
@@ -54,7 +56,12 @@ function select(key: keyof DeviceSettings, event: Event) {
       </button>
     </div>
 
-    <div class="device-row" :class="{ video: !audio }">
+    <div class="inputs" role="group" aria-label="Устройство ввода">
+      <button :disabled="locked" :aria-pressed="!phone" @click="emit('phone', false)"><Monitor />Компьютер</button>
+      <button :disabled="locked" :aria-pressed="phone" @click="emit('phone', true)"><Smartphone />Телефон</button>
+    </div>
+    <slot />
+    <div v-if="!phone" class="device-row" :class="{ video: !audio }">
       <label class="picker">
         <span>{{ audio ? 'Микрофон' : 'Камера' }}</span>
         <select :value="selected" :aria-label="audio ? 'Микрофон' : 'Камера'" :disabled="pending || locked || transmitting"
@@ -82,13 +89,13 @@ function select(key: keyof DeviceSettings, event: Event) {
       </label>
     </div>
 
-    <button class="device-toggle" :class="{ live, pending }" :disabled="locked" @click="emit('toggle')">
+    <button v-if="!phone" class="device-toggle" :class="{ live, pending }" :disabled="locked" @click="emit('toggle')">
       <X v-if="pending" aria-hidden="true" />
       <component :is="audio ? (live ? MicOff : Mic) : (live ? CameraOff : Camera)" v-else aria-hidden="true" />
       {{ label }}
     </button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="listError" class="error">
+    <p v-if="listError && !phone" class="error">
       {{ listError }}
       <button aria-label="Обновить список" @click="emit('refresh')"><RefreshCw aria-hidden="true" /></button>
     </p>

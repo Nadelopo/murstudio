@@ -62,6 +62,48 @@ test('старая вкладка читает перевыпущенную сс
   expect(await copySource(second) === created).toBe(true)
 })
 
+test('опоздавший ответ на перевыпуск не затирает более свежую ссылку из соседней вкладки', async ({ open }) => {
+  const first = await open('panel')
+  const old = await makeScene(first)
+  await first.evaluate(() => {
+    const socket = window.networkTest.sockets.at(-1)!
+    const accept = socket.onmessage!
+    const close = socket.onclose!
+    const pending: (() => void)[] = []
+    socket.onmessage = event => {
+      if (JSON.parse(event.data).type === 'rotated') {
+        document.body.dataset.held = 'yes'
+      }
+      if (document.body.dataset.held) {
+        pending.push(() => accept.call(socket, event))
+      } else {
+        accept.call(socket, event)
+      }
+    }
+    socket.onclose = event => {
+      pending.push(() => close.call(socket, event))
+      document.body.dataset.disconnected = 'yes'
+    }
+    window.addEventListener('deliver', () => pending.forEach(deliver => deliver()), { once: true })
+  })
+  await btn(first, 'Перевыпустить').click()
+  await first.getByRole('dialog').getByRole('button', { name: 'Перевыпустить' }).click()
+  await expect(first.locator('body')).toHaveAttribute('data-held', 'yes')
+
+  const second = await first.context().newPage()
+  await second.goto('/')
+  await btn(second, 'Перевыпустить').click()
+  await second.getByRole('dialog').getByRole('button', { name: 'Перевыпустить' }).click()
+  const fresh = await copySource(second)
+  expect(fresh !== old).toBe(true)
+  await expect(first.locator('body')).toHaveAttribute('data-disconnected', 'yes')
+  await expect(btn(first, 'Возобновить управление')).toHaveCount(0)
+  await first.evaluate(() => window.dispatchEvent(new Event('deliver')))
+  await expect(btn(first, 'Возобновить управление')).toBeVisible()
+  await second.reload()
+  expect(await copySource(second) === fresh).toBe(true)
+})
+
 test('перевыпуск в том же документе заново убирает фрагмент и требует подтверждения', async ({ open }) => {
   const panel = await open('panel')
   const obs = await open('obs')

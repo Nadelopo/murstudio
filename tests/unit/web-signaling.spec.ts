@@ -35,6 +35,41 @@ describe('SDP для единственного WebRTC DataChannel', () => {
     }
   })
 
+  it('принимает sendrecv Firefox по одному разу в сессии и в секции канала данных', () => {
+    const sdp = [
+      'v=0',
+      'o=mozilla...THIS_IS_SDPARTA-99.0 123 0 IN IP4 0.0.0.0',
+      's=-',
+      't=0 0',
+      'a=sendrecv',
+      fingerprint,
+      'a=group:BUNDLE 0',
+      'a=ice-options:trickle',
+      'a=msid-semantic:WMS *',
+      media,
+      'c=IN IP4 0.0.0.0',
+      'a=candidate:0 1 UDP 2122252543 sample.local 49152 typ host',
+      'a=candidate:1 1 TCP 2105524479 sample.local 9 typ host tcptype active',
+      'a=sendrecv',
+      'a=end-of-candidates',
+      'a=extmap-allow-mixed',
+      'a=ice-pwd:1234567890abcdefghij+/AB',
+      'a=ice-ufrag:ABcdEfgh',
+      'a=mid:0',
+      'a=setup:actpass',
+      'a=sctp-port:5000',
+      'a=max-message-size:1073741823',
+    ].join('\r\n') + '\r\n'
+    expect(isDescription({ type: 'offer', sdp })).toBe(true)
+    expect(isDescription({ type: 'answer', sdp: sdp.replace('actpass', 'active') })).toBe(true)
+    expect(isDescription({ ...offer, sdp: sdp.replace('a=sendrecv', 'a=sendrecv:data') })).toBe(false)
+    expect(isDescription({ ...offer, sdp: offer.sdp + 'a=sendrecv:data' })).toBe(false)
+    for (const field of ['a=sendrecv', fingerprint, 'a=ice-options:trickle']) {
+      expect(isDescription({ ...offer, sdp: sdp.replace(media, field + '\r\n' + media) })).toBe(false)
+      expect(isDescription({ ...offer, sdp: sdp + field + '\r\n' })).toBe(false)
+    }
+  })
+
   it('допускает разные локальные адреса, несколько кандидатов и необязательные поля', () => {
     const sdp = lines
       .filter(line => !/^a=(extmap-allow-mixed|msid-semantic|ice-options|max-message-size)/.test(line))

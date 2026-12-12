@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import WebSocket from 'ws'
@@ -57,6 +57,32 @@ test('HTTPS отдаёт страницы и ресурсы, разрешая к
         await response.dispose()
       })
     }
+  }
+})
+
+test('HTTPS отдаёт заранее сжатый WASM по исходному URL', async ({ request }) => {
+  const files = readdirSync(assets).filter(name => name.endsWith('.wasm'))
+  expect(files.length).toBeGreaterThan(0)
+
+  for (const name of files) {
+    const path = join(assets, name)
+    const compressedSize = statSync(path + '.gz').size
+    expect(compressedSize).toBeLessThan(statSync(path).size)
+
+    const response = await request.get(origin + '/assets/' + name, {
+      headers: { 'Accept-Encoding': 'gzip' },
+      ignoreHTTPSErrors: true,
+      maxRedirects: 0,
+    })
+    expect(response.status()).toBe(200)
+    expect(response.headers()).toMatchObject({
+      vary: 'Accept-Encoding',
+      'content-type': 'application/wasm',
+      'content-encoding': 'gzip',
+      'content-length': String(compressedSize),
+    })
+    expect((await response.body()).equals(readFileSync(path))).toBe(true)
+    await response.dispose()
   }
 })
 

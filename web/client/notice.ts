@@ -1,5 +1,5 @@
 import { isCharacter } from '../../src/core/characters'
-import { type Entry, idPattern, inviteMs, type Notice, problems, secretPattern } from '../shared/protocol'
+import { type Entry, idPattern, inviteMs, isCameraStatus, type Notice, problems, secretPattern, sources } from '../shared/protocol'
 
 function record(input: unknown): input is Record<string, unknown> {
   return !!input && typeof input === 'object' && !Array.isArray(input)
@@ -28,6 +28,12 @@ export function validNotice(entry: Entry['type'], data: unknown): data is Notice
   const peer = phone || entry === 'viewer'
 
   switch (data.type) {
+    case 'access':
+      return fields === 2 && (owner || entry === 'viewer') && matches(data.token, secretPattern)
+    case 'source':
+      return fields === 4 && (owner || peer) && sources.some(source => data.source === source) &&
+        Number.isSafeInteger(data.generation) && Number(data.generation) >= 0 &&
+        (data.mode === 'voice' || data.mode === 'avatar' || data.mode === 'cutout')
     case 'pulse':
       return fields === 1
     case 'error':
@@ -37,10 +43,15 @@ export function validNotice(entry: Entry['type'], data: unknown): data is Notice
         matches(data.ownerKey, secretPattern) && matches(data.viewerKey, secretPattern)
     case 'invite':
       return fields === 3 && owner && data.ttl === inviteMs && matches(data.key, secretPattern)
+    case 'activeInvite':
+      return fields === 2 && entry === 'owner' && typeof data.ttl === 'number' &&
+        Number.isInteger(data.ttl) && data.ttl > 0 && data.ttl <= inviteMs
     case 'rotated':
       return fields === 2 && owner && matches(data.viewerKey, secretPattern)
     case 'state':
-      return fields === 11 && owner && isCharacter(data.character) &&
+      return (fields === 12 || (fields === 13 && isCameraStatus(data.camera))) &&
+        owner && isCharacter(data.character) &&
+        (data.hasLink ? matches(data.linkTag, /^[a-f0-9]{32}$/) : data.linkTag === null) &&
         pending(data.pendingPhone) && pending(data.pendingViewer) &&
         ['bound', 'hasLink', 'resumable', 'failed', 'viewer', 'phone', 'connected']
           .every(key => typeof data[key] === 'boolean')

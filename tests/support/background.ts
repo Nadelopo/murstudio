@@ -1,5 +1,6 @@
 import { readdirSync } from 'node:fs'
 import type { BrowserContext } from 'playwright-core'
+import { instrumentCamera, type Measured } from './sampling'
 
 // Только для изолированного тестового сервера. Даже при ошибке в подмене
 // Chromium запущен с --use-fake-device-for-media-stream, без настоящих устройств.
@@ -7,6 +8,9 @@ export async function simulateInputs(context: BrowserContext) {
   const filename = readdirSync('dist/assets').find(item => /^expressions-.*\.png$/.test(item))
   if (!filename) throw new Error('Нет тестового материала')
 
+  if (process.env.MUR_STUDIO_SOAK_SECONDS) {
+    await context.addInitScript(instrumentCamera)
+  }
   await context.addInitScript(path => {
     const devices = [
       { kind: 'videoinput', deviceId: 'virtual-cam', label: 'Тестовая камера' },
@@ -37,6 +41,11 @@ export async function simulateInputs(context: BrowserContext) {
         const image = new Image()
         image.src = path
         await image.decode()
+        const sampler = (window as Measured).stageProbe
+        if (sampler) {
+          return sampler.source(image)
+        }
+
         const canvas = document.createElement('canvas')
         canvas.width = 640
         canvas.height = 480
@@ -48,7 +57,7 @@ export async function simulateInputs(context: BrowserContext) {
           ctx.fillRect(0, 0, canvas.width, canvas.height)
           ctx.save()
           ctx.translate(320, 240)
-          // Отправляем одинаковые пиксели 1,4 с через каждые 4,5 с.
+          // Имитируем зависание на 1,4 с каждые 4,5 с.
           const time = Math.min(3100, (performance.now() - start) % 4500)
           ctx.rotate(Math.sin(time / 400) * .14)
           ctx.drawImage(image, 1024, 0, 512, 512, -210, -210, 420, 420)

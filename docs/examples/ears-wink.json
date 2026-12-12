@@ -1,0 +1,8 @@
+{
+  "on": "wink",
+  "target": "ears",
+  "action": "rotate",
+  "degrees": 14,
+  "durationMs": 240,
+  "cooldownMs": 1200
+}

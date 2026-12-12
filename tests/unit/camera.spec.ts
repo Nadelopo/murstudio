@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function setup() {
+function prepare(trackerTimeoutMs?: number, playback = Promise.resolve()) {
   vi.useFakeTimers()
   let onFrame!: VideoFrameRequestCallback
   let worker!: Worker
@@ -19,7 +19,7 @@ async function setup() {
   const video = Object.assign(new EventTarget(), {
     videoWidth: 640,
     videoHeight: 480,
-    play: vi.fn().mockResolvedValue(undefined),
+    play: vi.fn().mockReturnValue(playback),
     pause: vi.fn(),
     requestVideoFrameCallback: (callback: VideoFrameRequestCallback) => {
       onFrame = callback
@@ -46,18 +46,55 @@ async function setup() {
   const fail = vi.fn()
   const metrics = vi.fn()
   const frozen = vi.fn()
-  const camera = createCamera(stream, { receive, clear, fail, metrics, frozen })
+  const camera = createCamera(stream, { receive, clear, fail, metrics, frozen }, trackerTimeoutMs)
   const reply = (data: TrackerMessage) => worker.onmessage?.(new MessageEvent('message', { data }))
-  reply({ kind: 'ready' })
-  await camera.ready
-  camera.setMode(false)
-  const frame = (mediaTime: number, delay = 0) => {
+  const frame = (mediaTime: number, delay = 0, captureTime?: number) => {
     const now = performance.now()
-    onFrame(now, { mediaTime, presentationTime: now - delay } as VideoFrameCallbackMetadata)
+    onFrame(now, { mediaTime, presentationTime: now - delay, captureTime } as VideoFrameCallbackMetadata)
   }
 
   return { receive, clear, fail, camera, track, frame, reply, post, worker, video, metrics, frozen }
 }
+
+async function setup() {
+  const driver = prepare()
+  driver.reply({ kind: 'ready' })
+  await driver.camera.ready
+  driver.camera.setMode(false)
+  return driver
+}
+
+it('пока загружается трекер, таймер запуска видео не прерывает работающую камеру', async () => {
+  const { camera, reply, fail } = prepare(90_000)
+  await vi.advanceTimersByTimeAsync(35_000)
+  expect(fail).not.toHaveBeenCalled()
+  reply({ kind: 'ready' })
+  await camera.ready
+  await vi.advanceTimersByTimeAsync(90_000)
+  expect(fail).not.toHaveBeenCalled()
+  camera.close()
+})
+
+it('ограничивает время загрузки трекера даже при работающем видео', async () => {
+  const { camera, fail } = prepare(90_000)
+  const result = expect(camera.ready).rejects.toThrow('загрузить')
+  await vi.advanceTimersByTimeAsync(90_000)
+  await result
+  expect(fail).toHaveBeenCalledOnce()
+  camera.close()
+})
+
+it('большой таймаут трекера не продлевает ожидание зависшего запуска видео', async () => {
+  const { camera, reply, fail } = prepare(90_000, new Promise(() => {}))
+  const result = expect(camera.ready).rejects.toThrow('видеопотока')
+  await vi.advanceTimersByTimeAsync(20_000)
+  await result
+  expect(fail).toHaveBeenCalledOnce()
+  camera.close()
+  reply({ kind: 'ready' })
+  await vi.advanceTimersByTimeAsync(90_000)
+  expect(fail).toHaveBeenCalledOnce()
+})
 
 const face = measureFace(demoFrame(0).sample)!
 
@@ -170,6 +207,21 @@ it('после Cutout → Avatar → Cutout закрывает прежний с
   expect(worker.terminate).toHaveBeenCalledOnce()
   expect(video.srcObject).toBeNull()
   expect(video.cancelVideoFrameCallback).toHaveBeenCalled()
+})
+
+it('учитывает доступное время захвата, включая задержку до показа и смену режима', async () => {
+  const { camera, frame, reply, post, receive } = await setup()
+  vi.advanceTimersByTime(420)
+  frame(1, 10, 100)
+  expect(post).not.toHaveBeenCalled()
+  camera.setMode(false)
+  vi.advanceTimersByTime(40)
+  frame(2, 10, 415)
+  expect(post).not.toHaveBeenCalled()
+  frame(3, 10, 424)
+  reply({ kind: 'result', face })
+  expect(receive).toHaveBeenCalledWith(face, 424, undefined)
+  camera.close()
 })
 
 it('сразу скрывает лицо при mute, а также через 300 мс от presentationTime при зависании', async () => {

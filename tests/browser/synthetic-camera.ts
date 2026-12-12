@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { FaceMeasurement } from '../../src/core/face'
 import type { TrackerMessage } from '../../src/media/protocol'
+import type { Measured } from '../support/sampling'
 
 type Probe = {
   requests: MediaStreamConstraints[]
@@ -65,6 +66,12 @@ export async function syntheticCamera(page: Page, fixtureUrl?: string, backgroun
         const image = new Image()
         image.src = path
         await image.decode()
+        const sampler = (window as Measured).stageProbe
+        if (sampler) {
+          probe.stream = sampler.source(image)
+          return probe.stream
+        }
+
         const frame = document.createElement('canvas')
         frame.width = 640
         frame.height = 480
@@ -101,7 +108,7 @@ export async function syntheticCamera(page: Page, fixtureUrl?: string, backgroun
             if (!probe.repeat) {
               sequence++
             }
-            ctx.fillStyle = background
+            ctx.fillStyle = probe.tile === -2 ? '#22ff88' : background
             ctx.fillRect(0, 0, 640, 480)
             const { tile, angle } = probe
             if (tile === -2) {
@@ -179,6 +186,7 @@ export async function canvasPixels(page: Page) {
 
     const alphaAt = (x: number, y: number) => data[((y - 330) * 2 * width + (x - 278) * 2) * 4 + 3]
     return {
+      visible: element.closest('#inserts')?.getAttribute('visibility') === 'visible',
       centers: [alphaAt(467, 491), alphaAt(684, 486), alphaAt(583, 582)],
       opaque, feather, unmasked, sourceBackground,
     }

@@ -1,11 +1,14 @@
-import { effectScope } from 'vue'
+import { effectScope, watch } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { demoFrame } from '../../src/core/demo'
 import { measureFace } from '../../src/core/face'
 import { createCamera } from '../../src/media/camera'
 import { usePhoneCamera } from '../../web/client/usePhoneCamera'
 
-vi.mock('../../src/media/camera', () => ({ createCamera: vi.fn() }))
+vi.mock(import('../../src/media/camera'), async importOriginal => ({
+  ...await importOriginal(),
+  createCamera: vi.fn(),
+}))
 const open = vi.mocked(createCamera)
 const face = measureFace(demoFrame(0).sample)!
 
@@ -44,7 +47,7 @@ function setup() {
   vi.stubGlobal('navigator', { mediaDevices })
   vi.stubGlobal('document', page)
   vi.stubGlobal('window', browser)
-  const output = { pose: vi.fn(), lost: vi.fn(), allowed: vi.fn(() => true) }
+  const output = { pose: vi.fn(), lost: vi.fn(), allowed: vi.fn(() => true), cutout: vi.fn(() => false) }
   const driver = { ready: Promise.resolve(), setMode: vi.fn(), close: vi.fn() }
   open.mockReturnValue(driver)
   const scope = effectScope()
@@ -60,8 +63,23 @@ afterEach(() => {
 })
 
 describe('Камера телефона', () => {
+  it('передаёт снимок именно этого измерения только для примерки вырезов', async () => {
+    const { camera, output, driver, callbacks, scope } = setup()
+    await camera.start()
+    const frame = {} as ImageBitmap
+    callbacks().receive(face, 100, frame)
+    expect(output.pose).toHaveBeenLastCalledWith(expect.anything(), 100)
+    output.cutout.mockReturnValue(true)
+    camera.updateMode()
+    expect(driver.setMode).toHaveBeenLastCalledWith(true)
+    callbacks().receive(face, 200, frame)
+    expect(output.pose).toHaveBeenLastCalledWith(expect.anything(), 200, face, frame)
+    scope.stop()
+  })
+
   it('не включает устройство до нажатия кнопки на видимой странице с разрешённым сеансом', async () => {
     const { camera, request, enumerate, page, output, driver, stream, track, scope } = setup()
+    expect(camera.state.value).toBe('off')
     expect(request).not.toHaveBeenCalled()
     output.allowed.mockReturnValue(false)
     await camera.start()
@@ -72,6 +90,7 @@ describe('Камера телефона', () => {
     expect(enumerate).not.toHaveBeenCalled()
     page.visibilityState = 'visible'
     const first = camera.start()
+    expect(camera.state.value).toBe('off')
     expect(camera.loading.value).toBe(true)
     await camera.start()
     await first
@@ -86,6 +105,7 @@ describe('Камера телефона', () => {
     })
     expect(driver.setMode).toHaveBeenCalledExactlyOnceWith(false)
     expect(camera.stream.value).toBe(stream)
+    expect(camera.state.value).toBe('on')
     expect(camera.loading.value).toBe(false)
     expect(camera.selected.value).toBe('front')
     expect(camera.devices.value).toEqual([{ id: 'front', name: 'Передняя' }, { id: 'back', name: 'Камера 2' }])
@@ -190,6 +210,7 @@ describe('Камера телефона', () => {
     callbacks().fail(new Error())
     expect(output.pose).not.toHaveBeenCalled()
     expect(camera.message.value).toBe('Пауза')
+    expect(camera.state.value).toBe('off')
     expect(camera.loading.value).toBe(false)
     scope.stop()
   })
@@ -202,6 +223,7 @@ describe('Камера телефона', () => {
     page.dispatchEvent(new Event('visibilitychange'))
     expect(output.lost).toHaveBeenCalledOnce()
     expect(camera.message.value).toMatch(/после скрытия/)
+    expect(camera.state.value).toBe('off')
     expect(track.stop).toHaveBeenCalledOnce()
     expect(driver.close).toHaveBeenCalledOnce()
     page.visibilityState = 'visible'
@@ -216,6 +238,7 @@ describe('Камера телефона', () => {
     callbacks().fail(new Error())
     expect(output.pose).toHaveBeenCalledOnce()
     expect(camera.stream.value).toBe(next.stream)
+    expect(camera.state.value).toBe('on')
     open.mock.calls[1][1].receive(face, 300)
     expect(output.pose).toHaveBeenCalledTimes(2)
     scope.stop()
@@ -240,12 +263,27 @@ describe('Камера телефона', () => {
     scope.stop()
   })
 
+  it('не запрашивает доступ повторно при потере связи во время уведомления об изменении статуса', async () => {
+    const { camera, request, scope } = setup()
+    request.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+    await camera.start()
+    expect(camera.state.value).toBe('error')
+    scope.run(() => watch(camera.state, () => camera.stop('Связь потеряна'), { flush: 'sync' }))
+    await camera.start()
+    expect(request).toHaveBeenCalledOnce()
+    expect(camera.state.value).toBe('off')
+    expect(camera.message.value).toBe('Связь потеряна')
+    scope.stop()
+  })
+
   it.each(['ended', 'fail'])('после отказа можно повторить, при %s камера полностью освобождается', async kind => {
     const { camera, request, track, callbacks, driver, scope } = setup()
     request.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
     await camera.start()
     expect(camera.message.value).toMatch(/запрещён/)
+    expect(camera.state.value).toBe('error')
     await camera.start()
+    expect(camera.state.value).toBe('on')
     expect(camera.message.value).toBe('')
     if (kind === 'ended') {
       track.dispatchEvent(new Event('ended'))
@@ -253,6 +291,7 @@ describe('Камера телефона', () => {
       callbacks().fail(new Error())
     }
     expect(camera.message.value).toMatch(/\S/)
+    expect(camera.state.value).toBe('error')
     expect(camera.stream.value).toBeNull()
     expect(driver.close).toHaveBeenCalledOnce()
     expect(track.stop).toHaveBeenCalledOnce()

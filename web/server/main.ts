@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { config } from './config'
 import { Scenes } from './scenes'
 import { site } from './site'
-import { attach } from './transport'
+import { attach, tickScenes } from './transport'
 
 function listen() {
   const { host, port, origin, state, temporary, tls } = config(process.env)
@@ -17,12 +17,12 @@ function listen() {
     handshakeTimeout: 10000,
   }, site(origin, folder))
   server.maxConnections = 512
-  const stop = attach(server, origin, scenes)
+  const detach = attach(server, origin, scenes)
+  const stopTick = tickScenes(scenes)
   server.on('error', () => {
     console.error('Не удалось запустить HTTPS. Проверьте адрес и порт.')
     process.exitCode = 1
-    stop()
-    server.close()
+    shutdown()
   })
   server.listen(port, host, () => {
     console.info('Мурстудия · Телефон → OBS   ' + origin.origin + '/')
@@ -32,7 +32,8 @@ function listen() {
     }
   })
   function shutdown() {
-    stop()
+    stopTick()
+    detach()
     server.close()
     server.closeAllConnections()
   }

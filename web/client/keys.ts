@@ -10,8 +10,12 @@ export function readKeys(text: string | null): Keys | null {
   return idPattern.test(scene) && secretPattern.test(key) ? { scene, key } : null
 }
 
-export function link(path: '/obs' | '/phone', scene: string, key: string) {
-  return location.origin + path + '#' + scene + '.' + key
+export function link(origin: string, path: '/obs' | '/phone', scene: string, key: string) {
+  const address = URL.parse(origin)
+  if (!address || address.origin !== origin || (path === '/phone' && address.protocol !== 'https:')) {
+    return ''
+  }
+  return origin + path + '#' + scene + '.' + key
 }
 
 export function takeFragment() {
@@ -24,9 +28,17 @@ const ownerSlot = 'mur.web.owner'
 const viewerSlot = 'mur.web.output'
 const recoverySlot = 'mur.web.resume'
 
-export function ownerKeys(): OwnerKeys | null {
+// undefined означает отказ чтения, null — отсутствие пригодной записи.
+export function ownerKeys(): OwnerKeys | null | undefined {
+  let data: string | null
   try {
-    const saved = JSON.parse(localStorage.getItem(ownerSlot) ?? 'null')
+    data = localStorage.getItem(ownerSlot)
+  } catch {
+    return undefined
+  }
+
+  try {
+    const saved = JSON.parse(data ?? 'null')
     if (typeof saved?.scene !== 'string' || !idPattern.test(saved.scene) ||
         typeof saved.ownerKey !== 'string' || !secretPattern.test(saved.ownerKey) ||
         (saved.viewerKey !== null && (typeof saved.viewerKey !== 'string' || !secretPattern.test(saved.viewerKey)))) {
@@ -45,6 +57,17 @@ export function storeOwner(keys: OwnerKeys | null) {
     return true
   } catch {
     return false
+  }
+}
+
+// При восстановлении вкладки у неё может быть ключ от предыдущей ссылки.
+// Отпечаток — первые 128 бит SHA-256, он не даёт прав просмотра.
+export async function viewerTag(key: string) {
+  try {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+    return Array.from(new Uint8Array(bytes, 0, 16), n => n.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
   }
 }
 

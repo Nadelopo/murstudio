@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { X509Certificate } from 'node:crypto'
+import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { isIP } from 'node:net'
 
 function localCertificate() {
@@ -23,6 +23,8 @@ function localCertificate() {
   throw new Error('Для стенда нужен OpenSSL 1.1.1+ или пара MUR_TLS_CERT и MUR_TLS_KEY.')
 }
 
+export class TlsValidationError extends Error {}
+
 function readPair(origin: URL, env: NodeJS.ProcessEnv) {
   if (!env.MUR_TLS_CERT || !env.MUR_TLS_KEY) throw new Error('Нужны сертификат и ключ TLS.')
 
@@ -30,9 +32,17 @@ function readPair(origin: URL, env: NodeJS.ProcessEnv) {
   const key = readFileSync(env.MUR_TLS_KEY)
   const leaf = new X509Certificate(cert)
   const name = origin.hostname.replace(/^\[|\]$/g, '')
-  if (!(isIP(name) ? leaf.checkIP(name) : leaf.checkHost(name)) ||
-      Date.parse(leaf.validFrom) > Date.now() || Date.parse(leaf.validTo) <= Date.now()) {
-    throw new Error('Проверьте срок действия и имя в сертификате TLS.')
+  if (!(isIP(name) ? leaf.checkIP(name) : leaf.checkHost(name))) {
+    throw new TlsValidationError('Имя в сертификате TLS не совпадает с MUR_WEB_ORIGIN.')
+  }
+  if (Date.parse(leaf.validFrom) > Date.now()) {
+    throw new TlsValidationError('Сертификат TLS ещё не действует. Проверьте часы и дату начала действия.')
+  }
+  if (Date.parse(leaf.validTo) <= Date.now()) {
+    throw new TlsValidationError('Срок действия сертификата TLS истёк. Обновите сертификат.')
+  }
+  if (!leaf.checkPrivateKey(createPrivateKey(key))) {
+    throw new TlsValidationError('Ключ MUR_TLS_KEY не соответствует сертификату MUR_TLS_CERT.')
   }
   return { cert, key }
 }

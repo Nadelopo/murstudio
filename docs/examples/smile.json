@@ -1,0 +1,25 @@
+[
+  {
+    "on": "smile",
+    "target": "ears",
+    "mode": "continuous",
+    "action": "rotate",
+    "degrees": -12
+  },
+  {
+    "on": "smile",
+    "target": "scarf",
+    "mode": "continuous",
+    "action": "move",
+    "x": 0,
+    "y": -12
+  },
+  {
+    "on": "mouthOpen",
+    "target": "hero",
+    "action": "jump",
+    "height": 36,
+    "durationMs": 380,
+    "cooldownMs": 900
+  }
+]

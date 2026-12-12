@@ -1,6 +1,7 @@
 import type { FacePose } from '../../src/core/face'
 import { lifetime } from '../../src/core/frames'
 import { idPattern, leaseMs, pingMs } from './protocol'
+import type { Stamp } from './fragments'
 
 type Send = (text: string) => boolean
 type Header = {
@@ -12,6 +13,8 @@ type Message = Header & (
   | {
     kind: 'ping'
     sentAt: number
+    generation?: number
+    webp?: boolean
   }
   | {
     kind: 'pong'
@@ -20,6 +23,7 @@ type Message = Header & (
   }
   | {
     kind: 'pose'
+    generation?: number
     capturedAt: number
     pose: FacePose
   }
@@ -71,14 +75,17 @@ function parse(raw: string, session: string): Message | null {
   }
 
   const count = Object.keys(value).length
+  const generation = typeof value.generation === 'number' && Number.isSafeInteger(value.generation) && value.generation > 0
   switch (value.kind) {
     case 'ping':
-      return count === 5 && time(value.sentAt) ? value as Message : null
+      return (count === 5 || (count === 7 && generation && typeof value.webp === 'boolean')) &&
+        time(value.sentAt) ? value as Message : null
     case 'pong':
       return count === 6 && time(value.sentAt) && typeof value.through === 'number' &&
         Number.isSafeInteger(value.through) && value.through >= 0 ? value as Message : null
     case 'pose':
-      return count === 6 && time(value.capturedAt) && isPose(value.pose) ? value as Message : null
+      return (count === 6 || (count === 7 && generation)) &&
+        time(value.capturedAt) && isPose(value.pose) ? value as Message : null
     case 'wink':
     case 'lost':
       return count === 5 && time(value.capturedAt) ? value as Message : null
@@ -116,12 +123,14 @@ export class MotionSender {
     if (requested !== undefined && sentAt - requested < lifetime) {
       this.sendWink(requested)
     }
+    return ping
   }
 
-  pose(pose: FacePose, capturedAt: number) {
+  pose(pose: FacePose, capturedAt: number, generation?: number): Stamp | undefined {
     const now = this.now()
     if (!this.lastPing || !time(capturedAt) || capturedAt <= this.lastCapture ||
         capturedAt > now || now - capturedAt >= lifetime) return
+    if (generation !== undefined && (!Number.isSafeInteger(generation) || generation <= 0)) return
 
     // Нельзя сериализовать входной объект целиком: у него могут быть поля трекера.
     const { x, y, roll, blinkLeft, blinkRight, smileLeft, smileRight, jaw } = pose
@@ -129,9 +138,12 @@ export class MotionSender {
     if (!isPose(numbers)) return
 
     this.lastCapture = capturedAt
-    this.send(JSON.stringify({
-      v: 1, session: this.session, kind: 'pose', seq: ++this.seq, capturedAt, pose: numbers,
+    const sent = this.send(JSON.stringify({
+      v: 1, session: this.session, kind: 'pose', seq: ++this.seq, capturedAt, pose: numbers, generation,
     }))
+    if (sent && generation !== undefined) {
+      return { session: this.session, seq: this.seq, capturedAt, generation }
+    }
   }
 
   lost() {
@@ -180,13 +192,15 @@ export class MotionReceiver {
   private issued = 0
   private requests = new Map<number, number>()
   private sync?: Sync
+  private generation?: number
+  private webp?: boolean
   private pingTimer?: ReturnType<typeof setTimeout>
   private paintTimer?: ReturnType<typeof setTimeout>
 
   constructor(
     private readonly session: string,
     private readonly send: Send,
-    private readonly paint: (pose: FacePose, expires: number) => void,
+    private readonly paint: (pose: FacePose, expires: number, stamp?: Stamp) => void,
     private readonly clear: () => void,
     private readonly now: () => number = clock,
   ) {}
@@ -196,6 +210,16 @@ export class MotionReceiver {
 
     this.active = true
     this.ping()
+  }
+
+  configure(generation?: number, webp?: boolean) {
+    if (this.closed || (this.generation === generation && this.webp === webp)) return
+
+    this.generation = generation
+    this.webp = webp
+    if (this.active) {
+      this.reset()
+    }
   }
 
   private ping() {
@@ -210,7 +234,8 @@ export class MotionReceiver {
     // Вторая сторона может ещё ждать разрешение сервиса при открытии канала.
     this.requests.set(seq, sentAt)
     this.pingTimer = setTimeout(() => this.ping(), this.sync ? pingMs : 125)
-    if (!this.send(JSON.stringify({ v: 1, session: this.session, kind: 'ping', seq, sentAt }))) {
+    const support = this.webp === undefined ? {} : { generation: this.generation, webp: this.webp }
+    if (!this.send(JSON.stringify({ v: 1, session: this.session, kind: 'ping', seq, sentAt, ...support }))) {
       this.requests.delete(seq)
     }
   }
@@ -249,6 +274,7 @@ export class MotionReceiver {
     }
 
     if (event.seq <= this.lastSeq || !this.sync) return
+    if (event.kind === 'pose' && event.generation !== this.generation) return
     const now = this.now()
     // Телефон ответил не раньше отправки ping. Берём самый ранний возможный
     // момент измерения в часах OBS, без допущения о симметрии сети.
@@ -275,7 +301,12 @@ export class MotionReceiver {
     const left = Math.floor(lifetime - age)
     const duration = event.kind === 'wink' ? Math.min(220, left) : left
     this.paintTimer = setTimeout(this.clear, duration)
-    this.paint(event.kind === 'pose' ? event.pose : winkPose, now + duration)
+    if (event.kind === 'pose' && event.generation !== undefined) {
+      const { generation, seq, session, capturedAt } = event
+      this.paint(event.pose, now + duration, { generation, seq, session, capturedAt })
+    } else {
+      this.paint(event.kind === 'pose' ? event.pose : winkPose, now + duration)
+    }
   }
 
   private invalidate() {

@@ -1,4 +1,19 @@
 import type { CharacterId } from '../../src/core/characters'
+import type { Mode } from '../../src/core/session'
+
+export const sources = ['idle', 'stopped', 'demo', 'phone', 'camera', 'microphone'] as const
+export type SourceState = {
+  type: 'source'
+  source: typeof sources[number]
+  generation: number
+  mode: Mode
+}
+
+export type CameraStatus = 'off' | 'on' | 'error' | 'sharing' | 'unsupported'
+
+export function isCameraStatus(value: unknown): value is CameraStatus {
+  return value === 'off' || value === 'on' || value === 'error' || value === 'sharing' || value === 'unsupported'
+}
 
 export const inviteMs = 90_000
 export const leaseMs = 3_000
@@ -22,11 +37,26 @@ export type Entry =
 export type Action =
   | { type: 'set'; character: CharacterId }
   | { type: 'invite' | 'rotate' | 'delete' | 'stop' | 'retry' }
-  | { type: 'decide'; role: Peer; id: string; accept: boolean }
+  | {
+    type: 'decide'
+    role: Peer
+    id: string
+    accept: boolean
+    mode?: 'cutout'
+  }
+  | {
+    type: 'phoneMode'
+    mode: 'avatar' | 'cutout'
+  }
   | { type: 'revoke'; role: Peer }
   | { type: 'lease'; session: string; nonce: number }
   | { type: 'signal'; session: string; description: Description }
-  | { type: 'status'; session: string; connected: boolean }
+  | {
+    type: 'status'
+    session: string
+    connected: boolean
+    camera?: CameraStatus
+  }
 
 export type Request = Entry | Action
 
@@ -35,20 +65,31 @@ export type Overview = {
   character: CharacterId
   bound: boolean
   hasLink: boolean
+  linkTag: string | null
   resumable: boolean
   failed: boolean
   viewer: boolean
   phone: boolean
   connected: boolean
+  camera?: CameraStatus
   pendingViewer: Pending | null
   pendingPhone: Pending | null
 }
 
 export type Notice =
+  | SourceState
+  | {
+    type: 'access'
+    token: string
+  }
   | { type: 'withdrawn' }
   | { type: 'pulse' }
   | { type: 'created'; scene: string; ownerKey: string; viewerKey: string }
   | { type: 'invite'; key: string; ttl: number }
+  | {
+    type: 'activeInvite'
+    ttl: number
+  }
   | { type: 'rotated'; viewerKey: string }
   | { type: 'pending'; phrase: string }
   | { type: 'approved'; recovery?: string }

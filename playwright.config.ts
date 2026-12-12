@@ -1,13 +1,18 @@
 import { existsSync } from 'node:fs'
 import { defineConfig } from '@playwright/test'
+import { extended, studioPort, studio as baseURL, mobile } from './tests/support/addresses'
 
 const channel = process.env.BROWSER_CHANNEL ??
   (existsSync('C:/Program Files/Google/Chrome/Application/chrome.exe') ? 'chrome' :
     existsSync('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe') ? 'msedge' : undefined)
-const baseURL = 'http://localhost:4713'
+const soak = Boolean(process.env.MUR_STUDIO_SOAK_SECONDS)
+const recording = '**/studio-soak.spec.ts'
 
 export default defineConfig({
   testDir: './tests/browser',
+  testMatch: soak ? recording : '**/*.spec.ts',
+  testIgnore: soak ? [] : recording,
+  outputDir: extended ? '.qa/extended' : 'test-results',
   workers: 1,
   reporter: 'list',
   use: {
@@ -23,8 +28,12 @@ export default defineConfig({
     },
   },
   webServer: {
-    env: { MUR_E2E: '1' },
-    command: 'pnpm exec vite preview --host localhost --port 4713 --strictPort',
+    env: {
+      MUR_E2E: '1', MUR_STUDIO_PORT: String(studioPort),
+      MUR_WEB_HOST: '127.0.0.1', MUR_WEB_ORIGIN: mobile,
+      MUR_TLS_KEY: '', MUR_TLS_CERT: '',
+    },
+    command: 'node dist-studio/main.js',
     url: baseURL,
     reuseExistingServer: false,
   },

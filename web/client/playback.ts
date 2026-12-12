@@ -6,9 +6,13 @@ export function playback(scene: { pose(value: FacePose): void; clear(): void }) 
   let latest: FacePose | undefined
   let raf = 0
 
-  function clear() {
+  function suspend() {
     cancelAnimationFrame(raf)
     latest = undefined
+  }
+
+  function clear() {
+    suspend()
     scene.clear()
   }
 
@@ -47,5 +51,5 @@ export function playback(scene: { pose(value: FacePose): void; clear(): void }) 
     raf = requestAnimationFrame(finish)
   }
 
-  return { clear, pose }
+  return { clear, pose, suspend }
 }

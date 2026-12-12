@@ -1,0 +1,17 @@
+[
+  {
+    "on": "shout",
+    "target": "hero",
+    "action": "jump",
+    "height": 45,
+    "durationMs": 360,
+    "cooldownMs": 1200
+  },
+  {
+    "on": "mouthOpen",
+    "target": "hero",
+    "mode": "continuous",
+    "action": "scale",
+    "factor": 1.05
+  }
+]

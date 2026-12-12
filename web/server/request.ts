@@ -1,5 +1,5 @@
 import { isCharacter } from '../../src/core/characters'
-import { idPattern, secretPattern, type Request } from '../shared/protocol'
+import { idPattern, isCameraStatus, secretPattern, type Request } from '../shared/protocol'
 import { isDescription } from './signaling'
 
 function valid(value: unknown, format: RegExp) {
@@ -30,13 +30,17 @@ function isRequest(input: unknown): input is Request {
     case 'retry':
       return count === 1
     case 'decide':
-      return count === 4 && peer && valid(obj.id, idPattern) && typeof obj.accept === 'boolean'
+      return peer && valid(obj.id, idPattern) && typeof obj.accept === 'boolean' &&
+        (count === 4 || (count === 5 && obj.role === 'phone' && obj.accept && obj.mode === 'cutout'))
+    case 'phoneMode':
+      return count === 2 && (obj.mode === 'avatar' || obj.mode === 'cutout')
     case 'revoke':
       return count === 2 && peer
     case 'lease':
       return count === 3 && session && Number.isSafeInteger(obj.nonce) && Number(obj.nonce) >= 0
     case 'status':
-      return count === 3 && session && typeof obj.connected === 'boolean'
+      return session && typeof obj.connected === 'boolean' &&
+        (count === 3 || (count === 4 && obj.connected && isCameraStatus(obj.camera)))
     case 'signal':
       return count === 3 && session && isDescription(obj.description)
     default:

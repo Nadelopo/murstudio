@@ -1,21 +1,25 @@
 import type { Description, Peer } from '../shared/protocol'
+import { maxPacket } from '../shared/fragments'
 
 type Events = {
   signal(value: Description): void
   opened(): void
   receive(data: string): void
+  binary?(data: ArrayBuffer): void
+  fragments?(ready: boolean): void
   failed(reason: string): void
 }
 
 const label = 'mur-v1'
+const webpLabel = 'mur-webp-v1'
 const noRoute = 'Нет прямой связи с OBS. Проверьте общую сеть Wi-Fi и повторите.'
 const noSupport = 'Этот браузер не смог открыть канал WebRTC. Проверьте поддержку WebRTC на обоих устройствах.'
 
-// Отдельный экземпляр на каждую пару. В сеть уходят только описания
-// единственного канала данных с уже собранными адресами локальной сети.
+// Одна секция m=application. Дорожки, STUN и TURN здесь не нужны.
 export function createRtc(role: Peer, events: Events) {
   const rtc = new RTCPeerConnection({ iceServers: [] })
   let channel: RTCDataChannel | undefined
+  let binary: RTCDataChannel | undefined
   let closed = false
   let active = false
   let sent = false
@@ -46,7 +50,42 @@ export function createRtc(role: Peer, events: Events) {
     publish()
   }
 
+  function attachBinary(data: RTCDataChannel) {
+    if (closed || binary || data.ordered || data.maxRetransmits !== 0) {
+      data.close()
+      return
+    }
+
+    binary = data
+    data.binaryType = 'arraybuffer'
+    data.onmessage = event => {
+      if (closed || !active || role !== 'viewer' || binary !== data) return
+      if (event.data instanceof ArrayBuffer && event.data.byteLength <= maxPacket) {
+        events.binary?.(event.data)
+      }
+    }
+    data.onopen = () => {
+      if (!closed && binary === data) {
+        events.fragments?.(true)
+      }
+    }
+    data.onclose = data.onerror = () => {
+      if (closed || binary !== data) return
+
+      binary = undefined
+      events.fragments?.(false)
+      data.close()
+    }
+    if (data.readyState === 'open') {
+      events.fragments?.(true)
+    }
+  }
+
   function attach(data: RTCDataChannel) {
+    if (role === 'viewer' && data.label === webpLabel && active) {
+      attachBinary(data)
+      return
+    }
     if (closed || channel || data.label !== label) {
       data.close()
       return
@@ -81,7 +120,7 @@ export function createRtc(role: Peer, events: Events) {
   rtc.ontrack = () => fail(noSupport)
   if (role === 'phone') {
     attach(rtc.createDataChannel(label))
-    void local().catch(() => fail(noSupport))
+    local().catch(() => fail(noSupport))
   } else {
     rtc.ondatachannel = event => attach(event.channel)
   }
@@ -91,12 +130,41 @@ export function createRtc(role: Peer, events: Events) {
     closed = true
     active = false
     clearTimeout(timeout)
+    binary?.close()
     channel?.close()
     rtc.close()
   }
 
+  function writable() {
+    return role === 'phone' && !closed && active && binary?.readyState === 'open' && binary.bufferedAmount === 0
+  }
+
   return {
     close,
+    writable,
+    openFragments() {
+      if (closed || !active || role !== 'phone') return
+
+      if (binary) {
+        if (binary.readyState === 'open') {
+          events.fragments?.(true)
+        }
+        return
+      }
+      try {
+        attachBinary(rtc.createDataChannel(webpLabel, { ordered: false, maxRetransmits: 0 }))
+      } catch {
+        events.fragments?.(false)
+      }
+    },
+    sendFragments(packet: ArrayBuffer) {
+      if (!writable() || !binary || packet.byteLength > maxPacket) return
+      try {
+        binary.send(packet)
+      } catch {
+        binary.close()
+      }
+    },
     send(text: string) {
       if (closed || !active || channel?.readyState !== 'open' || channel.bufferedAmount > 8192) return false
       try {

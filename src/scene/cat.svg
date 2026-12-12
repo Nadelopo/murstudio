@@ -115,6 +115,7 @@
     </g>
   </g>
 
+  <g id="reaction-hero">
   <g id="performer">
     <g id="body">
       <path d="M357 833Q368 792 411 754L675 741Q731 787 756 849C774 896 719 911 555 912C357 913 306 894 357 833Z" fill="url(#jumper)" stroke="#270e27" stroke-width="6"/>
@@ -219,5 +220,6 @@
         </g>
       </g>
     </g>
+  </g>
   </g>
 </svg>

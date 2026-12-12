@@ -10,7 +10,13 @@ export type CameraOutput = {
   frozen?(value: boolean): void
 }
 
-export function createCamera(stream: MediaStream, output: CameraOutput) {
+export class TrackerLoadError extends Error {
+  constructor() {
+    super('Не удалось загрузить модель мимики. Проверьте соединение и включите камеру снова.')
+  }
+}
+
+export function createCamera(stream: MediaStream, output: CameraOutput, trackerTimeoutMs = 20_000) {
   const track = stream.getVideoTracks()[0]
   const video = document.createElement('video')
   video.muted = true
@@ -36,6 +42,8 @@ export function createCamera(stream: MediaStream, output: CameraOutput) {
   })
   let frameHandle = 0
   let closed = false
+  let playing = false
+  let trackerReady = false
   let cutout = false
   let after = Infinity
   let resolve!: () => void
@@ -45,12 +53,24 @@ export function createCamera(stream: MediaStream, output: CameraOutput) {
     reject = failure
   })
 
-  function fail() {
+  function reportFailure(error: Error) {
     if (closed) return
 
-    const error = new Error('Ошибка обработки видеопотока')
     reject(error)
     output.fail(error)
+  }
+
+  function fail() {
+    reportFailure(new Error('Ошибка обработки видеопотока'))
+  }
+
+  function trackerFailed() {
+    if (trackerReady) {
+      fail()
+      return
+    }
+
+    reportFailure(new TrackerLoadError())
   }
 
   function invalidate() {
@@ -64,9 +84,10 @@ export function createCamera(stream: MediaStream, output: CameraOutput) {
     if (closed) return
 
     frameHandle = video.requestVideoFrameCallback(onFrame)
-    if (track.muted || meta.presentationTime < after || !video.videoWidth || !video.videoHeight) return
-    const at = Math.min(now, meta.presentationTime)
-    if (now - at >= lifetime || !gate.accept(meta.mediaTime, at)) return
+    if (track.muted || !video.videoWidth || !video.videoHeight) return
+    const captured = meta.captureTime
+    const at = Math.min(now, meta.presentationTime, captured && captured > 0 ? captured : Infinity)
+    if (at < after || now - at >= lifetime || !gate.accept(meta.mediaTime, at)) return
 
     try {
       if (snapshot.width !== video.videoWidth || snapshot.height !== video.videoHeight) {
@@ -85,11 +106,15 @@ export function createCamera(stream: MediaStream, output: CameraOutput) {
 
   worker.onmessage = ({ data }: MessageEvent<TrackerMessage>) => {
     if (data.kind === 'ready') {
-      resolve()
+      clearTimeout(trackerTimer)
+      trackerReady = true
+      if (playing) {
+        resolve()
+      }
       return
     }
     if (data.kind === 'error') {
-      fail()
+      trackerFailed()
       return
     }
 
@@ -121,15 +146,18 @@ export function createCamera(stream: MediaStream, output: CameraOutput) {
       data.bitmap?.close()
     }
   }
-  worker.onerror = fail
-  worker.onmessageerror = fail
-  const timeout = setTimeout(fail, 20000)
+  worker.onerror = trackerFailed
+  worker.onmessageerror = trackerFailed
+  // Загрузка WASM по сети может продолжаться, когда видео уже воспроизводится.
+  const trackerTimer = setTimeout(trackerFailed, trackerTimeoutMs)
+  const videoTimer = setTimeout(fail, 20_000)
 
   function close() {
     if (closed) return
 
     closed = true
-    clearTimeout(timeout)
+    clearTimeout(trackerTimer)
+    clearTimeout(videoTimer)
     freshness.cancel()
     gate.reset()
     track.removeEventListener('mute', invalidate)
@@ -147,8 +175,14 @@ export function createCamera(stream: MediaStream, output: CameraOutput) {
     video.srcObject = stream
     track.addEventListener('mute', invalidate)
     video.addEventListener('error', fail)
-    await Promise.all([started, video.play()])
-    clearTimeout(timeout)
+    video.play().then(() => {
+      clearTimeout(videoTimer)
+      playing = true
+      if (trackerReady) {
+        resolve()
+      }
+    }, fail)
+    await started
     if (closed) return
 
     // Не оставлять «ожидание лица» навечно, если поток не даёт даже первого кадра.

@@ -23,9 +23,9 @@ export function localRequest(request: IncomingMessage, path: string) {
     return method === 'GET' && (page.pathname === '/obs' || page.pathname === '/obs/')
   }
   if (page.pathname !== '/' && page.pathname !== '/index.html') return false
-  if (path === '/_mur/panel') return method === 'GET'
+  if (path === '/_mur/panel' || path === '/_mur/phone') return method === 'GET'
 
-  return method === 'POST' && path === '/_mur/command' && headers.origin === origin &&
+  return method === 'POST' && (path === '/_mur/command' || path === '/_mur/character') && headers.origin === origin &&
     headers['content-type'] === 'application/json' && headers['x-murstudio'] === 'panel'
 }
 

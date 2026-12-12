@@ -2,6 +2,8 @@ node_modules/
 dist/
 dist-web/
 dist-service/
+dist-phone/
+dist-studio/
 .murstudio/
 *.pem
 *.key

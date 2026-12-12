@@ -1,5 +1,10 @@
+import { tileHeight, tileWidth } from '../../web/shared/fragments'
+import { isCharacter } from '../core/characters'
 import type { Crop, FaceMeasurement } from '../core/face'
 import type { MaskSettings, Settings } from '../core/settings'
+import { featureBox, layouts, presets, stageBox, type Layout } from '../art/geometry'
+import { features } from '../art/model'
+import { MaskedPatch, orderedCrops } from './fragments'
 
 type Crops = FaceMeasurement['crops']
 type Target = {
@@ -7,6 +12,7 @@ type Target = {
   y: number
   width: number
   height: number
+  angle?: number
 }
 
 function target(crop: Crop, centerX: number, centerY: number, base: number, settings: MaskSettings): Target {
@@ -20,19 +26,26 @@ function target(crop: Crop, centerX: number, centerY: number, base: number, sett
   }
 }
 
-export function placements(crops: Crops, settings: Settings) {
+const targets = features.map(key => featureBox(stageBox, presets.get('cat')!.face[key]))
+
+export function placements(crops: Crops, settings: Settings, layout?: Layout) {
   const { mirror } = settings.face
   const { left, right, mouth } = crops
   const distance = Math.hypot(right.x - left.x, right.y - left.y)
   const width = Math.min(207, Math.max(162, 155 * mouth.width / distance))
-  const centerY = 580 + Math.min(15, Math.max(0, 40 * (mouth.height / mouth.width - 0.52)))
-  const first = mirror ? right : left
-  const second = mirror ? left : right
+  const centerY = targets[2].y + Math.min(15, Math.max(0, 40 * (mouth.height / mouth.width - 0.52)))
+  const sources = orderedCrops(crops, mirror)
+  if (layout) {
+    return features.filter(key => layout[key].enabled).map(key => ({
+      crop: sources[key], dest: layout[key] as Target,
+    }))
+  }
 
+  const { left: first, right: second } = sources
   return [
-    { crop: first, dest: target(first, 467, 491, 183, settings.eyes) },
-    { crop: second, dest: target(second, 684, 486, 183, settings.eyes) },
-    { crop: mouth, dest: target(mouth, 583, centerY, width, settings.mouth) },
+    { crop: first, dest: target(first, targets[0].x, targets[0].y, targets[0].width, settings.eyes) },
+    { crop: second, dest: target(second, targets[1].x, targets[1].y, targets[1].width, settings.eyes) },
+    { crop: mouth, dest: target(mouth, targets[2].x, centerY, width, settings.mouth) },
   ]
 }
 
@@ -40,67 +53,72 @@ export function placements(crops: Crops, settings: Settings) {
 // На него попадают только готовые фрагменты с альфа-маской.
 export class Cutout {
   private readonly output: CanvasRenderingContext2D
-  private readonly patch = document.createElement('canvas')
-  private readonly ctx: CanvasRenderingContext2D
-  private readonly fade: CanvasGradient
+  private patch?: MaskedPatch
 
-  constructor(container: SVGForeignObjectElement) {
-    const canvas = container.querySelector('canvas')!
-    this.output = canvas.getContext('2d')!
-    const scaleX = canvas.width / container.width.baseVal.value
-    const scaleY = canvas.height / container.height.baseVal.value
-    this.output.scale(scaleX, scaleY)
-    this.output.translate(-container.x.baseVal.value, -container.y.baseVal.value)
-    this.patch.width = 384
-    this.patch.height = 288
-    this.ctx = this.patch.getContext('2d')!
-    this.ctx.imageSmoothingQuality = 'high'
-    this.fade = this.ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
-    this.fade.addColorStop(0, '#fff')
-    this.fade.addColorStop(0.61, '#fff')
-    this.fade.addColorStop(0.73, 'rgba(255,255,255,.92)')
-    this.fade.addColorStop(0.89, 'rgba(255,255,255,.26)')
-    this.fade.addColorStop(1, 'rgba(255,255,255,0)')
+  constructor(private readonly container: SVGForeignObjectElement) {
+    this.output = container.querySelector('canvas')!.getContext('2d')!
   }
 
-  private extract(image: CanvasImageSource, crop: Crop, mirror: boolean) {
-    const { ctx } = this
-    const { width, height } = this.patch
-    ctx.clearRect(0, 0, width, height)
-    ctx.save()
-    try {
-      ctx.translate(width / 2, height / 2)
-      ctx.scale((mirror ? -width : width) / crop.width, height / crop.height)
-      ctx.rotate(-crop.angle)
-      ctx.translate(-crop.x, -crop.y)
-      ctx.drawImage(image, 0, 0)
-    } finally {
-      ctx.restore()
-    }
-
-    ctx.save()
-    ctx.translate(width / 2, height / 2)
-    ctx.scale(width / 2, height / 2)
-    ctx.globalCompositeOperation = 'destination-in'
-    ctx.fillStyle = this.fade
-    ctx.fillRect(-1, -1, 2, 2)
-    ctx.restore()
-  }
-
-  draw(image: CanvasImageSource, crops: Crops, settings: Settings) {
-    const ctx = this.output
+  private compose(draw: (root: SVGSVGElement, layout?: Layout) => void) {
+    const { output: ctx, container } = this
+    const root = container.ownerSVGElement!
     this.clear()
+    ctx.save()
     try {
-      for (const { crop, dest } of placements(crops, settings)) {
-        this.extract(image, crop, settings.face.mirror)
-        ctx.drawImage(this.patch, dest.x - dest.width / 2, dest.y - dest.height / 2, dest.width, dest.height)
-      }
+      ctx.setTransform(ctx.canvas.width / container.width.baseVal.value, 0,
+        0, ctx.canvas.height / container.height.baseVal.value, 0, 0)
+      ctx.translate(-container.x.baseVal.value, -container.y.baseVal.value)
+      draw(root, layouts.get(root))
     } catch (error) {
       this.clear()
       throw error
     } finally {
-      this.ctx.clearRect(0, 0, this.patch.width, this.patch.height)
+      ctx.restore()
     }
+  }
+
+  private place(image: CanvasImageSource, dest: Target, index?: number) {
+    const ctx = this.output
+    const { width, height } = dest
+    ctx.save()
+    try {
+      ctx.translate(dest.x, dest.y)
+      ctx.rotate((dest.angle ?? 0) * Math.PI / 180)
+      if (index === undefined) {
+        ctx.drawImage(image, -width / 2, -height / 2, width, height)
+      } else {
+        ctx.drawImage(image, index * tileWidth, 0, tileWidth, tileHeight, -width / 2, -height / 2, width, height)
+      }
+    } finally {
+      ctx.restore()
+    }
+  }
+
+  draw(image: CanvasImageSource, crops: Crops, settings: Settings) {
+    const patch = this.patch ??= new MaskedPatch(384, 288)
+    this.compose((_, layout) => {
+      try {
+        for (const { crop, dest } of placements(crops, settings, layout)) {
+          this.place(patch.extract(image, crop, settings.face.mirror), dest)
+        }
+      } finally {
+        patch.clear()
+      }
+    })
+  }
+
+  fragments(atlas: CanvasImageSource) {
+    this.compose((root, layout) => {
+      const id = root.dataset.character
+      const preset = presets.get(isCharacter(id) ? id : 'cat')!
+      // Номер ячейки не меняется при выключении области или смене героя.
+      for (const [index, key] of features.entries()) {
+        const dest = layout?.[key] ?? featureBox(stageBox, preset.face[key])
+        if (!dest.enabled) continue
+
+        this.place(atlas, dest, index)
+      }
+    })
   }
 
   clear() {

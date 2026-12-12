@@ -1,6 +1,10 @@
 import cat from './cat.svg?raw'
 import potato from './potato.png'
 import { characterById, type CharacterId } from '../core/characters'
+import { customLayout, layouts, originalLayer, presets, stageBox } from '../art/geometry'
+import { features, type CustomCharacter } from '../art/model'
+import { artElement } from '../art/vectorView'
+import { costume } from '../reactions/scene'
 
 export { cat }
 const layers = import.meta.glob<string>('./skins/*.svg', { eager: true, import: 'default', query: '?raw' })
@@ -52,9 +56,15 @@ export function dress(root: SVGSVGElement, id: CharacterId) {
     root.prepend(extra)
   }
 
-  replace('body')
-  replace('base')
-  replace('front', id === 'cat' ? 'front' : 'overlay')
+  if (layouts.delete(root)) {
+    artLayers.delete(root)
+    resizeLayer(root, originalLayer)
+    restoreFeatures(root)
+    delete root.dataset.artRevision
+  }
+  for (const layer of presets.get(id)!.layers) {
+    replace(layer.name, layer.source)
+  }
   const plain = id === 'potato'
   root.querySelector('#brows')!.setAttribute('display', plain ? 'none' : 'inline')
   root.querySelector('#decoration')?.setAttribute('display', plain ? 'none' : 'inline')
@@ -85,8 +95,84 @@ export function dress(root: SVGSVGElement, id: CharacterId) {
     ? source.querySelector('title')!.textContent
     : characterById(id).name
   root.dataset.character = id
+  costume(root, id)
 }
 
+function resizeLayer(root: SVGSVGElement, rect: typeof stageBox) {
+  const inserts = root.querySelector('#inserts')!
+  for (const [key, value] of Object.entries(rect)) {
+    inserts.setAttribute(key, String(value))
+  }
+  const canvas = inserts.querySelector('canvas')!
+  canvas.width = rect.width * 2
+  canvas.height = rect.height * 2
+}
+
+function restoreFeatures(root: SVGSVGElement) {
+  for (const id of ['left', 'right']) {
+    const group = root.querySelector('#eye-' + id)!.parentElement!
+    group.removeAttribute('display')
+    group.setAttribute('transform', id === 'left' ? 'translate(464 494)' : 'translate(690 486) scale(-1 1)')
+  }
+  root.querySelector('#mouth')!.removeAttribute('display')
+}
+
+export function wear(root: SVGSVGElement, character: CustomCharacter) {
+  const layout = customLayout(character)
+  const { box } = layout
+  const svg = 'http://www.w3.org/2000/svg'
+  if (!layouts.has(root)) {
+    dress(root, 'cat')
+    resizeLayer(root, stageBox)
+    root.querySelector('#body')!.replaceChildren()
+    root.querySelector('#front')!.replaceChildren()
+    root.querySelector('#brows')!.setAttribute('display', 'none')
+    root.querySelector('#decoration')?.setAttribute('display', 'none')
+  }
+  layouts.set(root, layout)
+  root.dataset.character = 'custom'
+  root.dataset.artRevision = String(character.revision)
+  root.querySelector('#cat-title')!.textContent = character.name
+
+  const base = root.querySelector('#base')!
+  if (artLayers.get(root) !== character.layers || !base.querySelector('[data-art]')) {
+    const image = artElement(character.layers[0])
+    image.setAttribute('data-art', character.layers[0].kind)
+    image.setAttribute('x', String(box.x))
+    image.setAttribute('y', String(box.y))
+    image.setAttribute('width', String(box.width))
+    image.setAttribute('height', String(box.height))
+    base.replaceChildren(image)
+    artLayers.set(root, character.layers)
+  }
+  base.querySelectorAll('[data-backing]').forEach(node => node.remove())
+
+  for (const key of features) {
+    const area = layout[key]
+    const { x, y, angle, width, height, enabled, backing } = area
+    const transform = 'translate(' + x + ' ' + y + ') rotate(' + angle + ')'
+    if (enabled && backing) {
+      const cover = document.createElementNS(svg, 'ellipse')
+      cover.setAttribute('data-backing', key)
+      cover.setAttribute('transform', transform)
+      cover.setAttribute('rx', String(width / 2))
+      cover.setAttribute('ry', String(height / 2))
+      cover.setAttribute('fill', backing)
+      base.append(cover)
+    }
+
+    const mouth = key === 'mouth'
+    const group = mouth ? root.querySelector('#mouth')! : root.querySelector('#eye-' + key)!.parentElement!
+    const scale = mouth
+      ? ' scale(' + width / 140 + ' ' + height / 110 + ') translate(0 -38)'
+      : ' scale(' + (key === 'right' ? -width : width) / 128 + ' ' + height / 118 + ')'
+    group.setAttribute('transform', transform + scale)
+    group.setAttribute('display', enabled ? 'inline' : 'none')
+  }
+  costume(root, 'custom', character.rules)
+}
+
+const artLayers = new WeakMap<SVGSVGElement, CustomCharacter['layers']>()
 const previews = new Map<CharacterId, string>()
 export function portrait(id: CharacterId) {
   if (id === 'potato') return potato

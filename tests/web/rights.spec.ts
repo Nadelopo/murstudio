@@ -47,6 +47,29 @@ async function noDeviceCalls(...pages: Page[]) {
   }
 }
 
+test('после обновления панели старый QR можно отменить или использовать до истечения срока', async ({ open }) => {
+  const panel = await open('panel')
+  const phone = await open('phone')
+  const obs = await open('obs')
+  await attachViewer(panel, obs, await makeScene(panel))
+  await visit(phone, await invite(panel))
+  await expect(btn(phone, 'Подключиться')).toBeVisible()
+  await panel.reload()
+  await expect(panel.getByText(/Прежний QR действует ещё \d+ с/)).toBeVisible()
+  await expect(panel.locator('.qr canvas')).toHaveCount(0)
+  await btn(panel, 'Отменить QR').click()
+  await btn(phone, 'Подключиться').click()
+  await expect(phone.getByRole('alert')).toContainText('недействителен')
+  await expect(btn(panel, 'Подтвердить телефон')).toHaveCount(0)
+
+  const next = await invite(panel)
+  await panel.reload()
+  await expect(btn(panel, 'Отменить QR')).toBeVisible()
+  await attachPhone(panel, phone, next)
+  await expect(btn(panel, 'Отменить QR')).toHaveCount(0)
+  await blink(phone, obs)
+})
+
 test('предпросмотр QR его не расходует, повтор и чужой браузер OBS не перехватывают сцену', async ({ open }) => {
   test.setTimeout(40000)
   const panel = await open('panel')

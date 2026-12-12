@@ -1,42 +1,57 @@
 import { cat, dress } from '../../src/scene/character'
 import { createScene } from '../../src/scene/render'
 import '../../src/obs/viewer.css'
-import { MotionReceiver } from '../shared/motion'
 import { viewerKeys } from './keys'
 import { endpoint } from './peer'
-import { playback } from './playback'
+import { phonePlayback } from './phonePlayback'
+import type { SourceState } from '../shared/protocol'
+import type { CharacterId } from '../../src/core/characters'
 
-export function showOutput(host: HTMLElement, fragment: string) {
+export type LocalOutput = {
+  access(token: string): void
+  source(state: SourceState): void
+  character(id: CharacterId): void
+}
+
+export function showOutput(host: HTMLElement, fragment: string,
+  local?: (root: SVGSVGElement, scene: ReturnType<typeof createScene>, reset: () => void) => LocalOutput) {
   host.innerHTML = cat
   const root = host.querySelector('svg')!
   root.querySelector('#decoration')?.remove()
   const scene = createScene(root)
-  const display = playback(scene)
   const keys = viewerKeys(fragment)
-  if (!keys) return
+  if (!keys) {
+    root.style.display = 'none'
+    return
+  }
 
-  let motion: MotionReceiver | undefined
+  const phone = phonePlayback(scene, data => receiver.send(data))
+  const control = local?.(root, scene, phone.reset)
   const receiver = endpoint({ type: 'viewer', ...keys }, {
+    access: control?.access,
+    source(state) {
+      phone.source(state)
+      control?.source(state)
+    },
     change() { /* Статус соединения виден в панели, не в эфире. */ },
     character(id) {
-      if (root.dataset.character === id) return
-      dress(root, id)
-      display.clear()
+      const current = root.dataset.character
+      if (control) {
+        control.character(id)
+      } else if (current !== id) {
+        dress(root, id)
+      }
+      if (current !== root.dataset.character) {
+        phone.reset()
+      }
     },
-    ready(session) {
-      motion = new MotionReceiver(session, data => receiver.send(data), display.pose, display.clear)
-      motion.start()
-    },
-    receive(data) {
-      if (!document.hidden) motion?.receive(data)
-    },
-    clear() {
-      motion?.close()
-      motion = undefined
-      display.clear()
-    },
+    ready: phone.ready,
+    receive: phone.receive,
+    binary: phone.binary,
+    fragments: phone.fragments,
+    clear: phone.close,
   })
-  document.addEventListener('visibilitychange', () => motion?.reset())
+  document.addEventListener('visibilitychange', phone.visibility)
   window.addEventListener('pagehide', receiver.close)
   window.addEventListener('pageshow', event => { if (event.persisted) receiver.start() })
   receiver.start()

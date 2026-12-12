@@ -90,6 +90,30 @@
 .mirror[aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); }
 .camera-message { background: var(--wash); color: #55238d; border-radius: 14px; padding: 12px; }
 .phone .hint { font-size: 14px; }
+.fitting-strip {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 9px;
+  border: 1px solid #d5c6f4;
+  border-radius: 17px;
+  color: #582d94;
+  background: #efe7ff;
+  font-size: 14px;
+  text-align: center;
+}
+.fitting-strip.sharing { background: #def7ee; border-color: #9cdec5; color: #175441; }
+.fitting-strip canvas { display: block; width: min(100%, 290px); height: auto; }
+.phone.fitting .phone-controls { gap: 10px; padding-top: 12px; }
+.phone.fitting .phone-controls button { min-height: 45px; font-size: 15px; }
+.phone.fitting .phone-controls .safety { margin-top: 0; font-size: 13px; }
+@media (orientation: portrait) {
+  .phone.fitting .portrait { height: clamp(165px, 30dvh, 295px); }
+}
+@media (width <= 359px) {
+  .phone.fitting { padding-inline: 9px; }
+  .phone.fitting .phone-controls button { padding-inline: 8px; font-size: 14px; }
+}
 @media (max-height: 770px) {
   .phone-controls { gap: 10px; padding-top: 13px; }
   .phone-controls > button, .phone-controls .row button { min-height: 46px; }
@@ -104,4 +128,17 @@
   .camera-settings { gap: 7px; }
   .phone .hint { font-size: 13px; }
   .phone .portrait { position: sticky; top: 8px; }
+}
+@media (orientation: portrait) and (height <= 750px),
+  (orientation: landscape) and (height <= 370px) {
+  .phone.fitting .camera-settings,
+  .phone.fitting .hint,
+  .phone.fitting .phone-controls > button.soft,
+  .phone.fitting .safety { order: 1; }
+}
+@media (orientation: landscape) and (height <= 480px) {
+  .phone.fitting .phone-controls { gap: 7px; padding-top: 0; }
+  .phone.fitting .fitting-strip { padding: 5px; gap: 2px; }
+  .phone.fitting .fitting-strip canvas { width: min(100%, 225px); }
+  .phone.fitting .camera-settings select { margin-top: 3px; }
 }

@@ -91,7 +91,21 @@ describe('Voice', () => {
     expect(reactions.slice(40).some(v => v > 0)).toBe(true)
 
     voice.reset()
-    expect(voice.step(silence, 1520, settings)).toEqual({ jaw: 0, level: 0, shake: 0, blink: 0 })
+    expect(voice.step(silence, 1520, settings)).toEqual({ jaw: 0, level: 0, shake: 0, blink: 0, speech: 0, shout: 0 })
+  })
+
+  it('передаёт уровень речи и отдельно удержание крика вместо разовых пиков', () => {
+    const voice = new VoiceAnimator()
+    const sample = (db: number, time: number) => voice.step(tone(db), time, settings)
+    expect(sample(-46, 0).speech).toBe(0)
+    expect(sample(-25, 30).speech).toBeGreaterThan(0.2)
+    expect(sample(-7, 60).shout).toBe(0)
+    expect(sample(-7, 179).shout).toBe(0)
+    expect(sample(-7, 180).shout).toBe(1)
+    expect(sample(-7, 400).shout).toBe(1)
+    expect(sample(-20, 433).shout).toBe(0)
+    expect(sample(-7, 466).shout).toBe(0)
+    expect(sample(-7, 906).shout).toBe(0)
   })
 
   it('автоматически моргает и обрабатывает демосигнал тем же путём с одним буфером', () => {

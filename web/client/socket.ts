@@ -7,7 +7,7 @@ export type Socket = {
 }
 
 export function connect(entry: Entry, notice: (message: Notice) => void, lost: (code: Problem) => void): Socket {
-  const ws = new WebSocket('wss://' + location.host + '/signal')
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/signal')
   let done = false
   let reason: Problem = 'offline'
   let timeout = window.setTimeout(disconnected, 9000)

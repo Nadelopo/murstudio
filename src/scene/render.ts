@@ -1,6 +1,8 @@
 import type { FaceMeasurement, FacePose } from '../core/face'
 import type { Settings } from '../core/settings'
 import { Cutout } from './cutout'
+import { SceneReactions } from '../reactions/scene'
+import { layouts, poseWithinStage, presets, project, stageBox } from '../art/geometry'
 
 export type Drawing = { pose: FacePose; shake: number; time: number }
 
@@ -32,6 +34,8 @@ export function headOffsetY(y: number, roll: number) {
 }
 
 export function createScene(root: SVGSVGElement) {
+  const reactions = new SceneReactions(root)
+  const pivot = project(stageBox, presets.get('cat')!.pivot)
   const get = (id: string) => root.querySelector('#' + id)!
   const performer = get('performer')
   const head = get('head')
@@ -95,10 +99,13 @@ export function createScene(root: SVGSVGElement) {
     const dx = (shake * 10 * Math.sin(time / 10)).toFixed(2)
     const dy = (-shake * 13 + shake * 9 * Math.sin(time / 14)).toFixed(2)
     const angle = (pose.roll * 180 / Math.PI).toFixed(2)
-    const x = (pose.x * 480).toFixed(2)
-    const y = headOffsetY(pose.y, pose.roll).toFixed(2)
+    const layout = layouts.get(root)
+    const p = layout?.pivot ?? pivot
+    const { x, y } = layout
+      ? poseWithinStage(layout, pose.roll, pose.x * 480, pose.y * 440)
+      : { x: pose.x * 480, y: headOffsetY(pose.y, pose.roll) }
     set(performer, 'transform', 'translate(' + dx + ' ' + dy + ')')
-    set(head, 'transform', 'translate(' + x + ' ' + y + ') rotate(' + angle + ' 561 498)')
+    set(head, 'transform', 'translate(' + x.toFixed(2) + ' ' + y.toFixed(2) + ') rotate(' + angle + ' ' + p.x + ' ' + p.y + ')')
     if (live) return
 
     eyelid(eyeLeft, lidLeft, browLeft, pose.blinkLeft, pose.smileLeft)
@@ -123,6 +130,7 @@ export function createScene(root: SVGSVGElement) {
   }
 
   function clear() {
+    reactions.reset()
     showMask(false)
     paint(neutral)
   }
@@ -130,6 +138,7 @@ export function createScene(root: SVGSVGElement) {
   clear()
   return {
     clear,
+    reactions,
     drawing: () => drawing,
     replay(frame: Drawing, mask?: CanvasImageSource) {
       if (mask) masks.load(mask)
@@ -140,6 +149,14 @@ export function createScene(root: SVGSVGElement) {
       paint({ ...neutral, blinkLeft: blink, blinkRight: blink, jaw }, shake, time)
     },
     pose(pose: FacePose) {
+      paint(pose)
+    },
+    unmask() {
+      showMask(false)
+    },
+    fragments(pose: FacePose, image: CanvasImageSource) {
+      masks.fragments(image)
+      showMask(true)
       paint(pose)
     },
     cutout(face: FaceMeasurement, image: CanvasImageSource, settings: Settings) {

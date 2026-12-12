@@ -123,7 +123,7 @@
 .qr strong { display: block; margin-bottom: 6px; font-size: 18px; font-variant-numeric: tabular-nums; }
 .qr p { font-size: 13px; line-height: 1.35; }
 .qr button { margin-top: 6px; }
-@media (min-width: 901px) and (max-height: 780px) {
+@media (width >= 901px) and (height <= 780px) {
   .controls { gap: 14px; padding: 21px 25px; }
   .step { padding-top: 15px; gap: 10px; }
   .qr { grid-template-columns: 155px 1fr; }
@@ -131,7 +131,7 @@
   .canvas .avatar { bottom: 105px; }
   .strip { width: min(92%, 440px); bottom: 18px; }
 }
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .workspace { grid-template-columns: 1fr; grid-template-rows: clamp(330px, 52dvh, 530px) auto; }
   .canvas { min-height: 0; border-radius: 24px; }
   .canvas .avatar { inset: 30px 0 88px; }
@@ -145,7 +145,7 @@
   .canvas .pill { top: 12px; left: 12px; font-size: 12px; }
   .qr { grid-template-columns: minmax(145px, 200px) 1fr; }
 }
-@media (max-width: 520px) {
+@media (width <= 520px) {
   .panel { --gap: 11px; }
   .canvas .avatar { top: 44px; bottom: 82px; }
   .controls { padding: 19px; gap: 14px; }
@@ -154,5 +154,6 @@
   .links { gap: 4px; }
   .links button { font-size: 13px; }
   .qr { grid-template-columns: 1fr; }
+  .qr .zoom { max-width: 215px; justify-self: center; }
   .qr canvas { max-width: 215px; justify-self: center; }
 }

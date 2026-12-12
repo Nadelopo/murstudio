@@ -1,7 +1,8 @@
 import { emptyMetrics } from '../core/metrics'
 import { uniqueInput } from '../core/devices'
 import { sanitize } from '../core/settings'
-import { cat } from '../scene/character'
+import { cat, dress, wear } from '../scene/character'
+import type { ArtNotice } from '../art/model'
 import { createStudio } from '../studio'
 import type { Owner, Readings, SceneFrame } from './protocol'
 
@@ -23,12 +24,13 @@ export function createOwner(): Owner {
   const root = host.querySelector('svg')!
   const layer = root.querySelector('canvas')!
   const scaled = document.createElement('canvas')
-  scaled.width = 600
-  scaled.height = 440
   const context = scaled.getContext('2d')!
   const readings: Readings = { level: 0, stats: emptyMetrics(), frozen: false, found: false, calibrated: false }
   const settings = sanitize(null)
   let active = false
+  let generation = 0
+  let artRevision = 0
+  let custom = false
   let sending = false
   let maskTime = -1
   let captured = 0
@@ -47,7 +49,7 @@ export function createOwner(): Owner {
         window.murFailure?.(view.error || 'Фоновый захват остановлен.')
       }
     },
-    frame(drawing, time) {
+    frame(drawing, time, reactions) {
       if (!active || sending || !window.murPublish) return
 
       const { mode } = studio.session.view
@@ -57,7 +59,7 @@ export function createOwner(): Owner {
         lastTime = time
       }
       const frame: SceneFrame = {
-        mode, drawing, character: settings.character, masked, captured,
+        mode, drawing, reactions, character: settings.character, masked, captured, generation, artRevision,
       }
       if (masked && time !== maskTime) {
         // Здесь доступен только прозрачный слой с уже вырезанными глазами и ртом.
@@ -75,9 +77,31 @@ export function createOwner(): Owner {
     },
   })
 
+  function apply(wardrobe?: ArtNotice) {
+    studio.resetDrawing()
+    if (wardrobe?.preset) {
+      settings.character = wardrobe.preset
+    }
+    maskTime = -1
+    lastTime = null
+    artRevision = wardrobe?.revision ?? 0
+    custom = !!wardrobe?.active
+    studio.scene.reactions.configure(wardrobe?.presetRules)
+    if (wardrobe?.active && wardrobe.character) {
+      wear(root, wardrobe.character)
+    } else {
+      dress(root, settings.character)
+    }
+    scaled.width = layer.width / 2
+    scaled.height = layer.height / 2
+  }
+
   return {
-    async start(options) {
+    apply,
+    async start(options, wardrobe) {
+      generation = options.generation ?? 0
       Object.assign(settings, sanitize(options.settings))
+      apply(wardrobe)
       studio.session.switchMode(options.mode)
       if (options.source !== 'demo') {
         studio.session.stop()
@@ -98,7 +122,11 @@ export function createOwner(): Owner {
         const source = studio.session.view.source
         if (source !== 'demo' && (source === 'microphone') !== (command.mode === 'voice')) return
 
+        generation = command.generation ?? generation
         Object.assign(settings, sanitize(command.settings))
+        if (!custom) {
+          dress(root, settings.character)
+        }
         studio.session.switchMode(command.mode)
       }
     },

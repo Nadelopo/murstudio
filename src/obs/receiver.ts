@@ -1,6 +1,7 @@
 import { lifetime } from '../core/frames'
-import { isCharacter } from '../core/characters'
-import { dress } from '../scene/character'
+import { isCharacter, type CharacterId } from '../core/characters'
+import { dress, wear } from '../scene/character'
+import type { ArtNotice } from '../art/model'
 import { createScene } from '../scene/render'
 import type { SceneFrame } from './protocol'
 
@@ -9,6 +10,34 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
   let current: SceneFrame | undefined
   let decoded: HTMLImageElement | undefined
   let serial = 0
+  let artRevision = 0
+  let custom = false
+  let preset: CharacterId = 'cat'
+
+  function select(id: CharacterId) {
+    preset = id
+    if (!custom) {
+      dress(root, id)
+    }
+  }
+
+  function wardrobe(value: ArtNotice) {
+    if (value.preset) {
+      preset = value.preset
+    }
+    if (value.revision === artRevision && value.active === custom) return
+
+    clear()
+    artRevision = value.revision
+    custom = value.active
+    scene.reactions.configure(value.presetRules)
+    if (value.active && value.character) {
+      wear(root, value.character)
+    } else {
+      dress(root, preset)
+    }
+    scene.clear()
+  }
 
   function clear() {
     clearTimeout(timer)
@@ -28,16 +57,18 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
     clearTimeout(timer)
     timer = setTimeout(clear, Math.min(left, lifetime))
     scene.replay(frame.drawing, image)
+    scene.reactions.replay(frame.reactions?.effects)
   }
 
   function receive(frame: SceneFrame) {
+    if ((frame.artRevision ?? 0) !== artRevision) return
     if (!isCharacter(frame.character) || Date.now() - frame.captured >= lifetime) {
       clear()
       return
     }
 
     if (frame.mode !== current?.mode) clear()
-    dress(root, frame.character)
+    select(frame.character)
     const previous = current
     current = frame
     if (!frame.masked || frame.mode !== 'cutout') {
@@ -50,6 +81,7 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
     if (frame.captured !== previous?.captured) decoded = undefined
     if (decoded) {
       scene.pose(frame.drawing.pose)
+      scene.reactions.replay(frame.reactions?.effects)
       return
     }
 
@@ -69,5 +101,5 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
     image.src = frame.mask
   }
 
-  return { receive, clear }
+  return { receive, clear, select, wardrobe }
 }

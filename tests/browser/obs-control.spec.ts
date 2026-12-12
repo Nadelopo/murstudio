@@ -2,6 +2,11 @@ import type { Page } from '@playwright/test'
 import { test, expect } from './fixture'
 import { button, canvasPixels } from './synthetic-camera'
 
+// Две управляющие вкладки остаются доступны только в прежнем открытом режиме.
+test.beforeEach(async ({ context }) => {
+  await context.addInitScript(() => localStorage.setItem('mur.legacy', 'true'))
+})
+
 async function streaming(page: Page, active: boolean) {
   await expect(page.locator('main')).toHaveAttribute('data-streaming', String(active), { timeout: 25000 })
 }

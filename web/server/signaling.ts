@@ -100,7 +100,10 @@ function validSdp(type: Description['type'], sdp: string) {
       continue
     }
 
-    if (fields.has(name) ||
+    // Firefox указывает направление и для сессии, и для канала данных.
+    // Только этот флаг без значения может встречаться на обоих уровнях.
+    const key = name === 'sendrecv' && i < mediaIndex ? 'session:sendrecv' : name
+    if (fields.has(key) ||
       (i < mediaIndex && ['mid', 'sctp-port', 'max-message-size', 'end-of-candidates'].includes(name))) {
       return false
     }
@@ -110,7 +113,7 @@ function validSdp(type: Description['type'], sdp: string) {
     if (!valid) {
       return false
     }
-    fields.set(name, value)
+    fields.set(key, value)
   }
 
   return candidate &&

@@ -3,7 +3,10 @@ import { test, expect } from './fixture'
 import { button, canvasPixels, inspectCamera, syntheticCamera } from './synthetic-camera'
 
 // Этот сервер принудительно подменяет оба устройства, включая отдельный процесс.
-async function open(page: Page) {
+async function open(page: Page, legacy = true) {
+  if (legacy) {
+    await page.addInitScript(() => localStorage.setItem('mur.legacy', 'true'))
+  }
   const panel = page.waitForResponse(r => r.url().endsWith('/_mur/panel'))
   await page.goto('/')
   expect(await (await panel).headerValue('x-murstudio-inputs')).toBe('synthetic')
@@ -51,6 +54,34 @@ async function fakeMic(page: Page, label = 'Тестовый микрофон') 
 function micState(page: Page) {
   return page.evaluate(() => (window as typeof window & { mic: MediaStreamTrack }).mic.readyState)
 }
+
+test('отказ приватной сцены не отдаёт захват старому /obs даже при отправке PIN с клавиатуры', async ({
+  page, context,
+}) => {
+  const commands: string[] = []
+  page.on('request', request => {
+    if (request.url().endsWith('/_mur/command')) {
+      commands.push(request.postDataJSON().action)
+    }
+  })
+  await page.routeWebSocket('**/signal', socket => {
+    socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', code: 'capacity' })))
+  })
+  await fakeMic(page)
+  await open(page, false)
+  const viewer = await context.newPage()
+  await viewer.goto('/obs')
+  await button(page, 'Включить микрофон').click()
+  await button(page, 'Вывод в OBS').click()
+  await expect(page.getByRole('dialog')).toContainText('Слишком много подключений')
+  const pin = page.getByLabel('Код из терминала')
+  await pin.fill('549216')
+  await expect(button(page, 'Включить вывод')).toBeDisabled()
+  await pin.press('Enter')
+  expect(commands).toEqual([])
+  expect(await micState(page)).toBe('live')
+  await expect(viewer.locator('#cat')).toBeHidden()
+})
 
 test('передача камеры по коду, калибровка, очистка повторов и остановка из новой панели', async ({ page, context }) => {
   test.setTimeout(80000)
@@ -116,7 +147,7 @@ test('передача камеры по коду, калибровка, очи�
   await expect(page.getByText('Нейтральное положение сохранено')).toBeVisible()
   await button(page, 'Живое лицо').click()
   await expect(mask).toHaveAttribute('visibility', 'visible')
-  await page.goto('/_engine')
+  await page.goto('/mark.svg')
   await expect(viewer.locator('#cat')).toBeVisible()
   await open(page)
   await running(page)
@@ -145,7 +176,7 @@ test('фоновый голос работает без панели, новый
   expect(await micState(page)).toBe('ended')
   await expect(page.getByRole('meter')).not.toHaveAttribute('aria-valuenow', '0')
   await expect(viewer.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
-  await page.goto('/_engine')
+  await page.goto('/mark.svg')
   const eye = viewer.locator('#eye-left')
   await viewer.waitForFunction(() => document.getElementById('eye-left')?.getAttribute('visibility') === 'hidden',
     undefined, { timeout: 8000, polling: 25 })
@@ -168,7 +199,7 @@ test('без подписчиков фон сам завершается, нов
   await button(page, 'Вывод в OBS').click()
   await submit(page)
   await running(page)
-  await page.goto('/_engine')
+  await page.goto('/mark.svg')
   // 1,25 с только на тестовом сервере, ещё 1,25 с на освобождение процесса.
   await page.waitForTimeout(2500)
   await open(page)
@@ -191,7 +222,8 @@ test('при потере выбранного устройства фон не 
   expect(await micState(page)).toBe('ended')
   await expect(page.locator('main')).toHaveAttribute('data-streaming', 'false')
   await expect(page.locator('main')).toHaveAttribute('data-source', 'stopped')
-  await page.keyboard.press('Escape')
+  await button(page, 'Повторить выбор устройства').click()
+  await expect(button(page, 'Включить микрофон')).toBeFocused()
   await button(page, 'Демо').click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await open(page)

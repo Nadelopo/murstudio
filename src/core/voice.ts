@@ -108,6 +108,8 @@ export class VoiceAnimator {
 
     return {
       jaw: this.jaw,
+      speech: target,
+      shout: this.loudSince !== undefined && now - this.loudSince >= shoutHoldMs ? 1 : 0,
       blink: blinkAt(now - this.start),
       shake: unit(1 - (now - this.lastShake) / shakeMs),
       level: unit((db + 75) / 75),

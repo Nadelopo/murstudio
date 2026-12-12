@@ -8,6 +8,7 @@ import { createDemoImage } from './media/demo-image'
 import { createScene, type Drawing } from './scene/render'
 import { PerformanceMeter, type Metrics } from './core/metrics'
 import type { Settings } from './core/settings'
+import type { ReactionFrame } from './obs/protocol'
 
 export type Calibration = Pick<FaceMeasurement, 'motion' | 'expression'>
 
@@ -19,7 +20,7 @@ type Display = {
   demoError(): void
   metrics(value: Metrics): void
   frozen(value: boolean): void
-  frame?(drawing: Drawing, captureTime: number | null): void
+  frame?(drawing: Drawing, captureTime: number | null, reactions?: ReactionFrame): void
 }
 
 export function createStudio(root: SVGSVGElement, settings: Settings, ui: Display) {
@@ -83,13 +84,15 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
     nextPaint = Math.max(nextPaint + 1000 / 30, now + 1000 / 60)
     meter.tick(now)
     const { mode, source } = session.view
+    let reactions: ReactionFrame | undefined
 
     if (mode === 'voice') {
       const samples = source === 'demo' ? voice.demo(now) : microphone?.read()
       if (!samples) return
 
-      const { jaw, blink, shake, level } = voice.step(samples, now, settings.voice)
+      const { jaw, blink, shake, level, speech, shout } = voice.step(samples, now, settings.voice)
       scene.voice(jaw, blink, motion.matches ? shake * 0.16 : shake, now)
+      reactions = scene.reactions.drive(scene.drawing().pose, now, { speech, shout })
       ui.level(level)
     } else if (source === 'demo' && now + 1 >= nextDemo) {
       nextDemo = Math.max(nextDemo + 1000 / 15, now + 1000 / 30)
@@ -115,8 +118,9 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
     // сглаживается на каждом такте отрисовки, независимо от скорости Worker.
     if (latest) {
       scene.pose(face.step(latest, now, settings.face))
+      reactions = scene.reactions.drive(scene.drawing().pose, now)
     }
-    ui.frame?.(scene.drawing(), captureTime)
+    ui.frame?.(scene.drawing(), captureTime, reactions)
   }
 
   const session = new CaptureSession({
@@ -171,6 +175,13 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
   return {
     session,
     scene,
+    resetDrawing() {
+      if (camera) {
+        camera.setMode(session.view.mode === 'cutout')
+      } else {
+        clearFace()
+      }
+    },
     get deviceLabel() { return activeLabel },
     get calibration() { return origin },
     resetCalibration,

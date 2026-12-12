@@ -1,7 +1,7 @@
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { CharacterId } from '../../src/core/characters'
-import type { Action, Notice, Overview, Peer, Problem } from '../shared/protocol'
-import { link, ownerKeys, storeOwner } from './keys'
+import type { Action, Notice, Overview, Peer, Problem, SourceState } from '../shared/protocol'
+import { link, ownerKeys, storeOwner, viewerTag } from './keys'
 import { connect, type Socket } from './socket'
 
 const errors: Record<Problem, string> = {
@@ -17,21 +17,38 @@ const errors: Record<Problem, string> = {
   unavailable: 'Не удалось сохранить изменение. Попробуйте ещё раз.',
 }
 
-export function useOwner() {
+export type Owner = ReturnType<typeof useOwner>
+
+export function useOwner(automatic = () => true, phoneAddress = () => location.origin, wantsCutout = () => false) {
   let socket: Socket | undefined
   let timer: number | undefined
   let expires = 0
   let deleting = false
-  const scene = shallowRef(ownerKeys())
+  const scene = shallowRef(ownerKeys() ?? null)
+  const access = ref('')
+  const active = shallowRef<SourceState>()
   const state = shallowRef<Overview>()
   const character = ref<CharacterId>('cat')
   const error = ref('')
-  const storageError = ref(false)
+  const storageError = ref('')
   const waiting = ref(false)
   const invitation = ref('')
+  const expired = ref(false)
+  const removed = ref(false)
   const seconds = ref(0)
   const connected = computed(() => !!state.value?.connected)
-  const source = computed(() => scene.value?.viewerKey ? link('/obs', scene.value.scene, scene.value.viewerKey) : '')
+  const source = ref('')
+  watch([scene, () => state.value?.linkTag], async ([keys, tag], _, onCleanup) => {
+    source.value = ''
+    if (!keys?.viewerKey || !tag) return
+
+    let active = true
+    onCleanup(() => { active = false })
+    if (await viewerTag(keys.viewerKey) === tag && active) {
+      source.value = link(location.origin, '/obs', keys.scene, keys.viewerKey)
+    }
+  }, { flush: 'sync' })
+
   const status = computed(() => {
     if (waiting.value) return 'Подключаемся…'
     if (scene.value && !state.value) return 'Связь потеряна'
@@ -43,9 +60,52 @@ export function useOwner() {
     return connected.value ? 'Подключено' : 'Проверяем связь'
   })
 
-  function persist(value: typeof scene.value) {
+  function persist(value: typeof scene.value, retry = false) {
+    const previousKey = scene.value?.viewerKey
     scene.value = value
-    storageError.value = !storeOwner(value)
+
+    // Пока запись была запрещена, в соседней вкладке могли сохранить другую сцену.
+    const saved = ownerKeys()
+    if (value && saved && saved.scene !== value.scene) {
+      storageError.value = 'В этом браузере уже сохранена другая сцена. Управляйте текущей сценой из открытой вкладки.'
+      return
+    }
+    // Ответ на перевыпуск может задержаться до смены владельца. Старое
+    // соединение ещё не получило replaced, но новая ссылка уже записана.
+    if (!retry && value && saved?.viewerKey && saved.viewerKey !== previousKey && saved.viewerKey !== value.viewerKey) {
+      storageError.value = 'Ссылка изменилась в другой вкладке. Проверьте, где открыта сцена.'
+      return
+    }
+
+    const stored = saved !== undefined && storeOwner(value)
+    storageError.value = ''
+    if (value && (!stored || ownerKeys()?.ownerKey !== value.ownerKey)) {
+      storageError.value = retry
+        ? 'Сохранить доступ пока не удалось. Проверьте настройки браузера.'
+        : 'Разрешите сайту хранить данные и попробуйте снова.'
+    }
+  }
+
+  async function retryStorage() {
+    const keys = scene.value
+    const connection = socket
+    const tag = state.value?.linkTag
+    if (!storageError.value || !keys || tag === undefined) return
+
+    const local = keys.viewerKey && await viewerTag(keys.viewerKey)
+    if (connection !== socket || keys !== scene.value || tag !== state.value?.linkTag) return
+
+    // В другой вкладке той же сцены могли перевыпустить ссылку за время
+    // запрета чтения. Сохранённая копия тоже проверяется перед показом.
+    if (tag && local !== tag) {
+      const saved = ownerKeys()
+      if (saved?.scene === keys.scene && saved.ownerKey === keys.ownerKey) {
+        scene.value = saved
+        storageError.value = ''
+        return
+      }
+    }
+    persist(local === tag ? keys : { ...keys, viewerKey: null }, true)
   }
 
   function cancelTimer() {
@@ -59,6 +119,8 @@ export function useOwner() {
     socket = undefined
     cancelTimer()
     state.value = undefined
+    active.value = undefined
+    access.value = ''
     waiting.value = false
   }
 
@@ -66,16 +128,27 @@ export function useOwner() {
     close()
     if (code === 'revoked' || code === 'denied') {
       const saved = ownerKeys()
-      if (saved && saved.scene !== scene.value?.scene) scene.value = saved
-      else persist(null)
+      if (saved && saved.scene !== scene.value?.scene) {
+        scene.value = saved
+        storageError.value = ''
+      } else {
+        persist(null)
+      }
     }
-    error.value = deleting && code === 'revoked' ? '' : errors[code]
+    removed.value = deleting && code === 'revoked'
+    error.value = removed.value ? '' : errors[code]
     deleting = false
   }
 
   function update(message: Notice) {
     waiting.value = false
     switch (message.type) {
+      case 'access':
+        access.value = message.token
+        break
+      case 'source':
+        active.value = message
+        break
       case 'created':
         persist({ scene: message.scene, ownerKey: message.ownerKey, viewerKey: message.viewerKey })
         break
@@ -90,15 +163,27 @@ export function useOwner() {
       case 'rotated':
         if (scene.value) persist({ ...scene.value, viewerKey: message.viewerKey })
         break
+      case 'activeInvite':
       case 'invite':
         if (!scene.value) return
         cancelTimer()
-        invitation.value = link('/phone', scene.value.scene, message.key)
+        expired.value = false
+        if (message.type === 'invite') {
+          invitation.value = link(phoneAddress(), '/phone', scene.value.scene, message.key)
+          if (!invitation.value) {
+            send({ type: 'revoke', role: 'phone' })
+            error.value = 'Не удалось проверить адрес. Настройте HTTPS для смартфона.'
+            return
+          }
+        }
         expires = performance.now() + message.ttl
         seconds.value = Math.ceil(message.ttl / 1000)
         timer = window.setInterval(() => {
           seconds.value = Math.ceil((expires - performance.now()) / 1000)
-          if (seconds.value <= 0) cancelTimer()
+          if (seconds.value <= 0) {
+            expired.value = true
+            cancelTimer()
+          }
         }, 200)
         break
       case 'error':
@@ -111,17 +196,22 @@ export function useOwner() {
   function open() {
     close()
     deleting = false
+    removed.value = false
     error.value = ''
     waiting.value = true
     if (!storageError.value) {
       const current = ownerKeys()
-      if (!current && scene.value) {
+      if (current === null && scene.value) {
         scene.value = null
         waiting.value = false
         error.value = 'Ключ сцены удалён в другой вкладке. Создайте новую сцену.'
         return
       }
-      scene.value = current
+      if (current === undefined && scene.value) {
+        storageError.value = 'Не удалось прочитать хранилище. Проверьте настройки браузера.'
+      } else {
+        scene.value = current ?? null
+      }
     }
     const saved = scene.value
     socket = connect(saved ? { type: 'owner', scene: saved.scene, key: saved.ownerKey }
@@ -143,11 +233,14 @@ export function useOwner() {
   }
 
   function decide(role: Peer, id: string, accept: boolean) {
-    send({ type: 'decide', role, id, accept })
+    const mode = role === 'phone' && accept && wantsCutout() ? 'cutout' : undefined
+    send({ type: 'decide', role, id, accept, mode })
   }
 
   function restore() {
-    if (scene.value && !socket) open()
+    if (automatic() && scene.value && !socket) {
+      open()
+    }
   }
 
   onMounted(() => {
@@ -162,5 +255,5 @@ export function useOwner() {
   })
 
   return { scene, state, character, error, storageError, waiting, invitation, seconds, connected,
-    status, source, open, send, choose, decide }
+    status, source, open, close, send, choose, decide, retryStorage, access, active, expired, removed }
 }

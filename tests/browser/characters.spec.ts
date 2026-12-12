@@ -82,12 +82,20 @@ test('примерка при работающей камере не перео�
   await button(page, 'Включить камеру').click()
   await expect(page.locator('#inserts')).toHaveAttribute('visibility', 'visible', { timeout: 20000 })
   await button(page, 'Калибровать').click()
-  for (const name of ['Акула', 'Картошка', 'Кот']) {
+  for (const [name, id] of [['Акула', 'shark'], ['Картошка', 'potato'], ['Кот', 'cat']]) {
     await button(page, 'Выбрать персонажа').click()
     await button(page, name).click()
+    await expect(page.locator('#cat')).toHaveAttribute('data-character', id)
     await expect(page.getByText('Нейтральное положение сохранено')).toBeVisible()
-    await expect(page.locator('#inserts')).toHaveAttribute('visibility', 'visible')
-    expect((await canvasPixels(page)).centers).toEqual([255, 255, 255])
+    // Время жизни кадра может истечь между двумя обращениями к странице.
+    // Берём пиксели именно первого видимого образца, не повторяя проверку цвета.
+    let centers: number[] = []
+    await expect.poll(async () => {
+      const sample = await canvasPixels(page)
+      centers = sample.centers
+      return sample.visible
+    }).toBe(true)
+    expect(centers).toEqual([255, 255, 255])
   }
   expect((await inspectCamera(page)).workers).toBe(1)
   expect((await inspectCamera(page)).requests).toHaveLength(1)

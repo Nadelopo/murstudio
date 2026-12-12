@@ -116,6 +116,12 @@ test('вывод в OBS продолжает Демо после закрыти�
     await expect(editor.locator('#inserts')).toHaveAttribute('visibility', 'visible')
     await checkBlank(viewer)
 
+    await button(editor, 'Вывод в OBS').click()
+    await expect(editor.getByRole('dialog')).toContainText('Замените URL')
+    await editor.getByText('Совместимость со старым /obs').click()
+    await button(editor, 'Использовать открытый /obs').click()
+    await expect(editor.getByLabel('Адрес для OBS')).toHaveValue(viewer.url())
+    await button(editor, 'Закрыть').click()
     started = true
     await output(editor, true)
     await expect(viewer.locator('#cat')).toHaveAttribute('data-character', 'potato')

@@ -8,6 +8,7 @@ import RangeControl from './RangeControl.vue'
 const settings = defineModel<Settings>({ required: true })
 const props = defineProps<{
   mode: Mode
+  custom?: boolean
   level: number
   found: boolean
   calibrated: boolean
@@ -64,7 +65,10 @@ watch(() => props.mode, () => { selection.value = 'eyes' })
         </button>
         <p id="hint" role="status">{{ calibrationHint }}</p>
       </div>
-      <template v-if="mode === 'cutout'">
+      <p v-if="mode === 'cutout' && custom" class="address-note">
+        Размер и положение вставок задаются в галерее. Выберите своего персонажа и нажмите «Настроить лицо».
+      </p>
+      <template v-else-if="mode === 'cutout'">
         <div class="masks" role="group" aria-label="Настройка вставок">
           <button :aria-pressed="selection === 'eyes'" @click="selection = 'eyes'">
             <Eye aria-hidden="true" />Глаза

@@ -43,9 +43,9 @@ class Socket implements Client {
   }
 }
 
-function setup(file?: string) {
+function setup(file?: string, local = false) {
   let now = 100
-  const server = new Scenes(file, () => now)
+  const server = new Scenes(file, () => now, local)
   const owner = new Socket(server).act({ type: 'create', character: 'frog' })
   const { scene, ownerKey, viewerKey } = owner.read('created')
   const binding = randomBytes(32).toString('base64url')
@@ -94,6 +94,109 @@ function temporary(test: (file: string, dir: string) => void) {
     rmdirSync(dir)
   }
 }
+
+describe('Допуск к локальному выводу', () => {
+  it('привязан к подтверждённому сокету и его роли, не совпадает с секретами из URL', () => {
+    const { owner, server, viewer, control, confirm } = setup(undefined, true)
+    const original = owner.read('access').token
+    const receiver = new Socket(server).act(viewer)
+    expect(receiver.inbox.map(item => item.type)).toEqual(['pending'])
+    confirm('viewer')
+    const token = receiver.read('access').token
+    expect(server.authorize(token, 'viewer')).toBe(viewer.scene)
+    expect(server.authorize(original, 'owner')).toBe(viewer.scene)
+    expect(server.authorize(original, 'viewer')).toBeUndefined()
+    expect(server.authorize(token, 'owner')).toBeUndefined()
+    expect(server.authorize(viewer.key, 'viewer')).toBeUndefined()
+    expect(server.authorize(control.key, 'owner')).toBeUndefined()
+
+    const next = new Socket(server).act(control)
+    expect(server.authorize(original, 'owner')).toBeUndefined()
+    expect(server.authorize(token, 'viewer')).toBe(viewer.scene)
+    next.act({ type: 'rotate' })
+    expect(server.authorize(token, 'viewer')).toBeUndefined()
+    const second = next.read('access').token
+    next.act({ type: 'delete' })
+    expect(server.authorize(second, 'owner')).toBeUndefined()
+    expect(server.source(viewer.scene)).toBeUndefined()
+  })
+
+  it('отмена QR не влияет на показ, подтверждение и возврат меняют поколение, отказ не раскрывает сцену', () => {
+    const { server, owner, viewer, invite, confirm } = setup(undefined, true)
+    const { scene } = viewer
+    const version = server.select(scene, 'camera', 'avatar')!
+    const cancelled = invite()
+    owner.act({ type: 'revoke', role: 'phone' })
+    new Socket(server).act(cancelled).rejected('expired')
+    const denied = new Socket(server).act(invite())
+    confirm('phone', false)
+    denied.rejected('denied')
+    expect(denied.inbox.some(item => item.type === 'source')).toBe(false)
+    expect(server.source(scene)).toMatchObject({ generation: version, source: 'camera' })
+    const phone = new Socket(server).act(invite())
+    confirm('phone')
+    expect(phone.inbox.some(item => item.type === 'access')).toBe(false)
+    expect(server.source(scene)).toMatchObject({ generation: version + 1, source: 'phone' })
+    const key = phone.read('approved').recovery!
+    server.select(scene, 'demo', 'cutout')
+    expect(server.source(scene)).toMatchObject({ generation: version + 2, source: 'demo' })
+    phone.rejected('revoked')
+    new Socket(server).act({ type: 'resume', key, scene }).rejected('expired')
+  })
+})
+
+describe.each([false, true])('Состояние камеры телефона, локальная студия %s', local => {
+  it('показывает статус только подключённой пары и сбрасывает при её обрыве', () => {
+    const { owner, paired } = setup(undefined, local)
+    const { phone, obs, session } = paired()
+    const status = { type: 'status', session, connected: true } as const
+    phone.act({ ...status, camera: 'on' })
+    expect(owner.read('state').camera).toBe('off')
+    obs.act(status)
+    expect(owner.read('state').camera).toBe('on')
+    const events = owner.inbox.length
+    phone.act({ ...status, camera: 'on' })
+    expect(owner.inbox).toHaveLength(events)
+    phone.act({ ...status, camera: 'off' })
+    expect(owner.read('state').camera).toBe('off')
+    phone.act({ ...status, camera: 'error' })
+    expect(owner.read('state').camera).toBe('error')
+    expect(obs.inbox.some(event => 'camera' in event)).toBe(false)
+    obs.act({ ...status, connected: false })
+    expect(owner.read('state').camera).toBe('off')
+  })
+
+  it('игнорирует прежние сообщения после перезагрузки OBS и отзыва прав', () => {
+    const { server, owner, paired, viewer } = setup(undefined, local)
+    const { phone, obs, session } = paired()
+    const status = { type: 'status', session, connected: true } as const
+    obs.act(status)
+    phone.act({ ...status, camera: 'on' })
+    expect(owner.read('state').camera).toBe('on')
+    obs.close()
+    expect(owner.read('state').camera).toBe('off')
+    const next = new Socket(server).act(viewer)
+    const reconnected = { ...status, session: next.read('pair').session! }
+    next.act(reconnected)
+    phone.act(reconnected)
+    phone.act({ ...status, camera: 'on' })
+    expect(owner.read('state').camera).toBe('off')
+    phone.act({ ...reconnected, camera: 'on' })
+    expect(owner.read('state').camera).toBe('on')
+    owner.act({ type: 'revoke', role: 'phone' })
+    phone.act({ ...reconnected, camera: 'on' })
+    expect(owner.read('state').camera).toBe('off')
+  })
+
+  it('не разрешает OBS или неподтверждённому телефону управлять статусом камеры', () => {
+    const { server, owner, paired, invite } = setup(undefined, local)
+    const candidate = new Socket(server).act(invite())
+    candidate.act({ type: 'status', session: 'A'.repeat(22), connected: true, camera: 'on' }).rejected('denied')
+    const { obs, session } = paired()
+    obs.act({ type: 'status', session, connected: true, camera: 'error' }).rejected('denied')
+    expect(owner.read('state').camera).toBe('off')
+  })
+})
 
 describe('Права на сцену', () => {
   it('выдаёт раздельные ключи и не разрешает повторную авторизацию на том же сокете', () => {
@@ -155,6 +258,21 @@ describe('Права на сцену', () => {
 })
 
 describe('Одноразовый QR и окно подтверждения', () => {
+  it('при возврате панели сообщает только остаток срока QR, без ключа и продления', () => {
+    const { server, owner, control, invite, advance } = setup()
+    const qr = invite()
+    owner.close()
+    advance(inviteMs - 2344.75)
+    const panel = new Socket(server).act(control)
+    expect(panel.read('activeInvite')).toEqual({ type: 'activeInvite', ttl: 2345 })
+    expect(JSON.stringify(panel.inbox)).not.toContain(qr.key)
+    panel.close()
+    advance(2344.75)
+    const restored = new Socket(server).act(control)
+    expect(restored.inbox.map(item => item.type)).toEqual(['state'])
+    new Socket(server).act(qr).rejected('expired')
+  })
+
   it('принимает только последнюю выдачу, ровно один раз, с истечением через 90 с без tick', () => {
     const { server, owner, invite, advance } = setup()
     const previous = invite()

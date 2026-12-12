@@ -12,6 +12,9 @@ const valid = [
   { type: 'invite' }, { type: 'rotate' }, { type: 'retry' }, { type: 'delete' }, { type: 'stop' },
   { type: 'decide', role: 'viewer', id: scene, accept: true }, { type: 'revoke', role: 'phone' },
   { type: 'lease', session: scene, nonce: 0 }, { type: 'status', session: scene, connected: false },
+  { type: 'status', session: scene, connected: true, camera: 'on' },
+  { type: 'status', session: scene, connected: true, camera: 'off' },
+  { type: 'status', session: scene, connected: true, camera: 'error' },
 ]
 
 describe('Схема WSS', () => {
@@ -27,6 +30,9 @@ describe('Схема WSS', () => {
       { type: 'decide', role: 'owner', id: scene, accept: true },
       { type: 'lease', session: scene, nonce: -1 }, { type: 'lease', session: scene, nonce: 1.5 },
       { type: 'lease', session: 'old', nonce: 1 }, { type: 'signal', session: scene, description: 'video' },
+      { type: 'status', session: scene, connected: true, camera: 'front' },
+      { type: 'status', session: scene, connected: true, camera: { label: 'front' } },
+      { type: 'status', session: scene, connected: false, camera: 'on' },
       { type: 'status', session: scene, connected: 1 }, { type: 'stop', image: 'data:' }]) {
       expect(parseRequest(JSON.stringify(message))).toBeNull()
     }

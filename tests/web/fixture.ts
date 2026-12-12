@@ -108,6 +108,21 @@ export function btn(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
 }
 
+export async function blockStorage(panel: Page) {
+  await panel.addInitScript(() => {
+    const storage = window.localStorage
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        if (!sessionStorage.getItem('allowStorage')) {
+          throw new DOMException('Storage disabled', 'SecurityError')
+        }
+
+        return storage
+      },
+    })
+  })
+}
+
 export async function makeScene(panel: Page, name = 'Картошка') {
   await panel.goto('/')
   await btn(panel, name).click()

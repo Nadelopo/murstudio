@@ -1,10 +1,12 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { FaceAnimator, type FaceMeasurement, type FacePose } from '../../src/core/face'
-import { createCamera } from '../../src/media/camera'
+import { createCamera, TrackerLoadError } from '../../src/media/camera'
 import { createDeviceList } from '../../src/media/devices'
+import type { CameraStatus } from '../shared/protocol'
 
 type Output = {
-  pose(value: FacePose, capturedAt: number): void
+  pose(value: FacePose, capturedAt: number, face?: FaceMeasurement, image?: ImageBitmap): void
+  cutout(): boolean
   lost(): void
   allowed(): boolean
 }
@@ -21,6 +23,7 @@ type Capture = {
   ended(): void
 }
 
+const trackerTimeoutMs = 90_000
 const unavailable = 'Камера недоступна. Выберите другую камеру или повторите попытку.'
 const trackingError = 'Ошибка распознавания лица. Включите камеру снова или обновите браузер.'
 
@@ -38,6 +41,7 @@ function failure(reason: unknown) {
 
 export function usePhoneCamera(output: Output) {
   const stream = shallowRef<MediaStream | null>(null)
+  const state = ref<CameraStatus>('off')
   const loading = ref(false)
   const mirror = ref(true)
   const calibrated = ref(false)
@@ -66,7 +70,7 @@ export function usePhoneCamera(output: Output) {
     clear()
   }
 
-  function stop(reason = '') {
+  function stop(reason = '', result: 'off' | 'error' = 'off') {
     const owner = capture
     capture = undefined
     owner?.list?.dispose()
@@ -83,10 +87,11 @@ export function usePhoneCamera(output: Output) {
     frozen.value = false
     message.value = reason
     reset()
+    state.value = result
   }
 
   function pause() {
-    if (capture) {
+    if (capture || state.value === 'error') {
       stop('Камера выключена после скрытия страницы. Вернитесь в эфир кнопкой.')
     }
   }
@@ -103,7 +108,7 @@ export function usePhoneCamera(output: Output) {
 
     reset()
     // Внутренний FrameGate сменит поколение, сохранив сам поток и трекер.
-    camera.setMode(false)
+    camera.setMode(output.cutout())
   }
 
   function allowed() {
@@ -116,12 +121,16 @@ export function usePhoneCamera(output: Output) {
     const owner: Capture = {
       ended() {
         if (capture === owner) {
-          stop('Камера отключена. Выберите камеру и включите её снова.')
+          stop('Камера отключена. Выберите камеру и включите её снова.', 'error')
         }
       },
     }
     capture = owner
     loading.value = true
+    state.value = 'off'
+    // Уведомление о повторе после отказа может синхронно закрыть соединение.
+    if (capture !== owner) return
+
     message.value = ''
     const id = selected.value
 
@@ -155,7 +164,7 @@ export function usePhoneCamera(output: Output) {
       track.addEventListener('ended', owner.ended)
       const actual = track.getSettings().deviceId
       if (id && actual && actual !== id) {
-        stop(unavailable)
+        stop(unavailable, 'error')
         return
       }
 
@@ -176,7 +185,7 @@ export function usePhoneCamera(output: Output) {
       })
       owner.list.refresh()
       const driver = createCamera(source, {
-        receive(face, capturedAt) {
+        receive(face, capturedAt, image) {
           if (capture !== owner || loading.value) return
           if (!allowed()) {
             clear()
@@ -186,7 +195,11 @@ export function usePhoneCamera(output: Output) {
           latest = face
           found.value = true
           const pose = animator.step(face, capturedAt, { mirror: mirror.value, smoothing: 35 })
-          output.pose(pose, capturedAt)
+          if (image && output.cutout()) {
+            output.pose(pose, capturedAt, face, image)
+          } else {
+            output.pose(pose, capturedAt)
+          }
         },
         clear() {
           if (capture === owner) {
@@ -198,12 +211,12 @@ export function usePhoneCamera(output: Output) {
             frozen.value = value
           }
         },
-        fail() {
+        fail(reason) {
           if (capture === owner) {
-            stop(trackingError)
+            stop(reason instanceof TrackerLoadError ? reason.message : trackingError, 'error')
           }
         },
-      })
+      }, trackerTimeoutMs)
       owner.camera = driver
       await driver.ready
       if (capture !== owner) return
@@ -212,11 +225,12 @@ export function usePhoneCamera(output: Output) {
         return
       }
 
-      driver.setMode(false)
+      driver.setMode(output.cutout())
       loading.value = false
+      state.value = 'on'
     } catch (reason) {
       if (capture === owner) {
-        stop(stream.value ? trackingError : failure(reason))
+        stop(stream.value ? trackingError : failure(reason), 'error')
       }
     }
   }
@@ -252,5 +266,10 @@ export function usePhoneCamera(output: Output) {
     stop()
   })
 
-  return { stream, loading, mirror, calibrated, found, frozen, message, devices, selected, start, stop, select, calibrate }
+  function updateMode() {
+    capture?.camera?.setMode(output.cutout())
+  }
+
+  return { stream, state, loading, mirror, calibrated, found, frozen, message, devices, selected,
+    start, stop, select, calibrate, updateMode }
 }

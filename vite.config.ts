@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { outputPlugin } from './server/output'
 
 const headers = {
   'Content-Security-Policy': [
@@ -20,7 +19,7 @@ const headers = {
 }
 
 export default defineConfig({
-  plugins: [vue(), outputPlugin()],
+  plugins: [vue()],
   server: {
     host: 'localhost', headers,
     fs: { deny: ['.env', '.env.*', '*.{crt,pem,key,pfx}', '**/.git/**', '**/.murstudio/**'] },
