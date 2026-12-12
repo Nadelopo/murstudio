@@ -2,13 +2,15 @@ import { chromium, type Browser } from 'playwright-core'
 import type { Launch, LiveCommand, Packet } from '../src/obs/protocol'
 import type { Wardrobe } from '../src/art/model'
 
-async function openBrowser(test: boolean) {
+export async function openBrowser(test: boolean, deadline = Infinity) {
   const args = ['--disable-background-networking', '--autoplay-policy=no-user-gesture-required']
   if (test) args.push('--use-fake-device-for-media-stream')
 
   for (const channel of ['chrome', 'msedge', undefined]) {
+    const timeout = Math.min(10000, deadline - Date.now())
+    if (timeout <= 0) break
     try {
-      return await chromium.launch({ channel, headless: true, chromiumSandbox: true, args, timeout: 10000 })
+      return await chromium.launch({ channel, headless: true, chromiumSandbox: true, args, timeout })
     } catch {
       // На компьютере может быть установлен только один из двух браузеров.
     }

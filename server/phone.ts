@@ -1,12 +1,13 @@
 import { request } from 'node:https'
 import { isIP } from 'node:net'
 import { config, TlsValidationError } from '../web/server/config'
+import { BrowserUnavailable, phoneSite } from './phoneBrowser'
 
 export type PhoneInfo = {
   origin: string
   error: string
   testCA?: string | Buffer
-  lanCA?: Buffer
+  hosted?: () => Promise<boolean>
 }
 
 function isLoopback(host: string) {
@@ -34,7 +35,7 @@ function validOrigin(address: string, test: boolean) {
 export function phoneConfig(env: NodeJS.ProcessEnv) {
   const { MUR_WEB_ORIGIN: address, MUR_WEB_HOST: host } = env
   if (!address || !host) {
-    throw new Error('Для домашней сети перезапустите студию командой pnpm dev --host. Для своего домена настройте MUR_WEB_ORIGIN, MUR_WEB_HOST, MUR_TLS_CERT и MUR_TLS_KEY перед pnpm start.')
+    throw new Error('Для своего домена проверьте MUR_WEB_ORIGIN и MUR_WEB_HOST. Для подключения через сайт запустите pnpm dev --host.')
   }
 
   validOrigin(address, env.MUR_E2E === '1')
@@ -96,19 +97,24 @@ export async function checkPhone(info: PhoneInfo, test: boolean): Promise<PhoneI
   }
 
   try {
-    validOrigin(origin, test)
+    validOrigin(origin, test && !(info.hosted && origin === phoneSite))
+    if (info.hosted && !test && origin !== phoneSite) throw new Error()
   } catch {
     return { origin: '', error: 'Проверьте HTTPS-адрес в MUR_WEB_ORIGIN и перезапустите pnpm start.' }
   }
 
   try {
+    if (info.hosted) {
+      return await info.hosted() ? { origin, error: '' } :
+        { origin: '', error: 'Сайт Мурстудии пока не подтвердил подключение телефона. Попробуйте ещё раз.' }
+    }
     const ready = await new Promise<boolean>((resolve, reject) => {
       const req = request(origin + '/phone', {
         method: 'HEAD',
         agent: false,
         signal: AbortSignal.timeout(4000),
         rejectUnauthorized: true,
-        ca: test ? info.testCA : info.lanCA,
+        ca: test ? info.testCA : undefined,
       }, response => {
         response.resume()
         resolve(response.statusCode === 200 && response.headers['x-murstudio-page'] === 'phone' &&
@@ -123,6 +129,12 @@ export async function checkPhone(info: PhoneInfo, test: boolean): Promise<PhoneI
 
     return { origin, error: '' }
   } catch (reason) {
+    if (info.hosted) {
+      if (reason instanceof BrowserUnavailable) {
+        return { origin: '', error: 'Не удалось запустить фоновый браузер. Проверьте, что на ПК установлен Chrome или Edge, и повторите попытку.' }
+      }
+      return { origin: '', error: 'Сайт Мурстудии недоступен. Проверьте интернет на ПК и телефоне и повторите попытку.' }
+    }
     return { origin: '', error: explain((reason as NodeJS.ErrnoException).code) }
   }
 }

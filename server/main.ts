@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { Scenes } from '../web/server/scenes'
 import { site, validAddress } from '../web/server/site'
 import { attach, tickScenes } from '../web/server/transport'
-import { lanAddress, lanConfig } from './lan'
+import { hostedPhones } from './hostedPhone'
+import { phoneSite, siteConnection } from './phoneBrowser'
 import { createOutput } from './output'
 import { phoneConfig, type PhoneInfo } from './phone'
 
@@ -38,8 +39,10 @@ function track(server: Server | TlsServer) {
 
 async function start() {
   const test = process.env.MUR_E2E === '1'
-  const useLan = !test && process.argv[2] === '--host'
-  const command = useLan ? 'pnpm dev --host' : 'pnpm start'
+  const command = process.argv[2] === '--host' ? 'pnpm dev --host' : 'pnpm start'
+  const useSite = command === 'pnpm dev --host' || !process.env.MUR_WEB_ORIGIN
+  const remote = test ? process.env.MUR_TEST_PHONE_SITE : useSite ? phoneSite : undefined
+  const connection = remote ? siteConnection(remote) : undefined
   const port = test ? Number(process.env.MUR_STUDIO_PORT || 4713) : 4173
   const origin = new URL('http://localhost:' + port)
   const scenes = new Scenes(test ? undefined : '.murstudio/studio.json', () => performance.now(), true)
@@ -70,7 +73,7 @@ async function start() {
   const closeLocal6 = track(local6)
   const detachLocal = attach([local, local6], origin, scenes, 'studio')
   const stopTick = tickScenes(scenes)
-  let closePhone: (() => void) | undefined
+  let closePhone: (() => void | Promise<void>) | undefined
   let stopping = false
 
   async function shutdown() {
@@ -81,10 +84,16 @@ async function start() {
     ready = false
     stopTick()
     detachLocal()
-    closePhone?.()
+    const closing = closePhone?.()
     closeLocal6()
     closeLocal()
-    await output.close()
+    const stopOutput = output.close()
+    if (connection) {
+      // Даём сайту отозвать приглашения, но не ждём сеть при обрыве связи.
+      await Promise.race([closing, new Promise(resolve => setTimeout(resolve, 2000).unref())])
+      await connection.close()
+    }
+    await stopOutput
   }
 
   process.once('SIGINT', shutdown)
@@ -113,9 +122,12 @@ async function start() {
   }
   if (stopping) return
 
-  try {
-    const lan = useLan ? lanConfig(lanAddress(process.argv[3])) : undefined
-    const config = lan?.config ?? phoneConfig(process.env)
+  if (remote && connection) {
+    phone.origin = remote
+    phone.hosted = connection.check
+    closePhone = scenes.usePhoneLink(hostedPhones(scenes, connection.post))
+  } else try {
+    const config = phoneConfig(process.env)
     if (test) {
       phone.testCA = config.tls.cert
     }
@@ -135,11 +147,6 @@ async function start() {
     if (stopping) return
 
     phone.origin = config.origin.origin
-    if (lan) {
-      phone.lanCA = lan.ca
-      console.info('Для Android перенесите по USB только ' + lan.file)
-      console.info('SHA-256 · ' + lan.fingerprint)
-    }
     mobile.on('error', () => {
       closePhone?.()
       phone.error = `Вход телефона остановлен. Проверьте адрес и порт HTTPS, перезапустите ${command}.`
@@ -149,26 +156,19 @@ async function start() {
     closePhone?.()
     const error = reason as NodeJS.ErrnoException
     if (error.code === 'EADDRINUSE') {
-      phone.error = useLan
-        ? 'Порт HTTPS уже занят. Освободите 4443 и повторите pnpm dev --host.'
-        : 'Порт HTTPS уже занят. Освободите его или измените порт в MUR_WEB_ORIGIN и перезапустите pnpm start.'
+      phone.error = 'Порт HTTPS уже занят. Освободите его или измените порт в MUR_WEB_ORIGIN и перезапустите pnpm start.'
     } else if (error.code) {
       phone.error = `Проверьте IP компьютера, порт HTTPS и соответствие ключа сертификату. Перезапустите ${command}.`
     } else {
       phone.error = error.message
-    }
-    if (useLan) {
-      console.error(phone.error)
-      process.exitCode = 1
-      await shutdown()
-      return
     }
   }
   if (stopping) return
 
   ready = true
   console.info('Мурстудия · Local  ' + origin.origin + '/')
-  console.info('Телефон · ' + (phone.origin ? phone.origin + '/phone' : phone.error))
+  console.info('Телефон · ' + (remote ? 'Откройте в студии «Телефон → Подключить по QR»' :
+    phone.origin ? phone.origin + '/phone' : phone.error))
 }
 
 start().catch(() => {

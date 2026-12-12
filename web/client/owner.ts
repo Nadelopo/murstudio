@@ -35,6 +35,7 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
   const storageError = ref('')
   const waiting = ref(false)
   const invitation = ref('')
+  const inviting = ref(false)
   const expired = ref(false)
   const removed = ref(false)
   const seconds = ref(0)
@@ -113,6 +114,7 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
 
   function cancelTimer() {
     clearInterval(timer)
+    inviting.value = false
     invitation.value = ''
     seconds.value = 0
   }
@@ -176,13 +178,16 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
       case 'activeInvite':
       case 'invite':
         if (!scene.value) return
+        if (message.type === 'invite' && !inviting.value) return
         cancelTimer()
         expired.value = false
         if (message.type === 'invite') {
-          invitation.value = link(phoneAddress(), '/phone', scene.value.scene, message.key)
+          invitation.value = message.room
+            ? link(phoneAddress(), '/local-phone', message.room, message.key)
+            : link(phoneAddress(), '/phone', scene.value.scene, message.key)
           if (!invitation.value) {
             send({ type: 'revoke', role: 'phone' })
-            error.value = 'Не удалось проверить адрес. Настройте HTTPS для смартфона.'
+            error.value = 'Не удалось проверить адрес телефона. Повторите подключение по QR.'
             return
           }
         }
@@ -198,7 +203,11 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
         break
       case 'error':
         deleting = false
-        error.value = errors[message.code]
+        error.value = message.code === 'unavailable' && (inviting.value || seconds.value)
+          ? 'Не удалось подключить телефон. Проверьте интернет и запросите новый QR.'
+          : errors[message.code]
+        inviting.value = false
+        if (message.code === 'unavailable') cancelTimer()
         break
     }
   }
@@ -230,6 +239,7 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
 
   function send(command: Action) {
     error.value = ''
+    if (command.type === 'invite') inviting.value = true
     if (command.type === 'delete' || (command.type === 'revoke' && command.role === 'phone')) preview.reset()
     if (command.type === 'delete') deleting = true
     // Потеря ответа после смены прав не должна вернуть в интерфейс старую ссылку.
@@ -265,6 +275,6 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
     window.removeEventListener('pageshow', restore)
   })
 
-  return { ...remote, scene, state, character, error, storageError, waiting, invitation, seconds, connected,
+  return { ...remote, scene, state, character, error, storageError, waiting, invitation, inviting, seconds, connected,
     status, source, open, close, send, choose, decide, retryStorage, access, active, expired, removed }
 }

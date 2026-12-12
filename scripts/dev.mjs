@@ -19,9 +19,9 @@ function checkPort(host) {
   })
 }
 
-// Никогда не передаём --host в Vite. Для телефона доступна только мобильная сборка.
+// --host запускает полную студию с телефоном. Vite остаётся на localhost.
 const args = process.argv.slice(2)
-if (args[0] === '--host' && (args.length === 1 || (args.length === 2 && /^[\d.]+$/.test(args[1])))) {
+if (args.length === 1 && args[0] === '--host') {
   try {
     await checkPort('127.0.0.1')
     await checkPort('::1')
@@ -37,7 +37,7 @@ if (args[0] === '--host' && (args.length === 1 || (args.length === 2 && /^[\d.]+
 
   await import('../dist-studio/main.js')
 } else if (args.some(arg => arg === '--host' || arg.startsWith('--host='))) {
-  console.error('Для телефона используйте pnpm dev --host или pnpm dev --host <IPv4 компьютера>.')
+  console.error('Для телефона используйте pnpm dev --host без IP. Локальная панель остаётся на ПК.')
   process.exitCode = 1
 } else {
   const vite = dirname(createRequire(import.meta.url).resolve('vite/package.json'))

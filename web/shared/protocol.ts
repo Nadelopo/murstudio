@@ -106,7 +106,12 @@ export type Notice =
   | { type: 'withdrawn' }
   | { type: 'pulse' }
   | { type: 'created'; scene: string; ownerKey: string; viewerKey: string }
-  | { type: 'invite'; key: string; ttl: number }
+  | {
+    type: 'invite'
+    key: string
+    ttl: number
+    room?: string
+  }
   | {
     type: 'activeInvite'
     ttl: number

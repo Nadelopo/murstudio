@@ -10,9 +10,9 @@ export function readKeys(text: string | null): Keys | null {
   return idPattern.test(scene) && secretPattern.test(key) ? { scene, key } : null
 }
 
-export function link(origin: string, path: '/obs' | '/phone', scene: string, key: string) {
+export function link(origin: string, path: '/obs' | '/phone' | '/local-phone', scene: string, key: string) {
   const address = URL.parse(origin)
-  if (!address || address.origin !== origin || (path === '/phone' && address.protocol !== 'https:')) {
+  if (!address || address.origin !== origin || (path !== '/obs' && address.protocol !== 'https:')) {
     return ''
   }
   return origin + path + '#' + scene + '.' + key

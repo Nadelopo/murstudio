@@ -8,6 +8,9 @@ export type Client = {
   close: () => void
 }
 
+export type PhoneLink = (scene: string, key: string, ready: (room: string, ticket: string) => void,
+  ended: (failure: boolean) => void) => () => Promise<void>
+
 type Temporary = {
   hash: string
   until: number
@@ -37,6 +40,7 @@ type Scene = {
   waiting: Partial<Record<Peer, Candidate>>
   invite?: Temporary
   recovery?: Temporary
+  endLink?: () => Promise<void>
   pair?: Pair
   preview?: Pick<Pair, 'id' | 'next'>
 }
@@ -133,6 +137,8 @@ export class Scenes {
   private readonly closed = new WeakSet<Client>()
   private readonly access = new Map<string, Membership>()
   private events?: StudioEvents
+  private link?: PhoneLink
+  private readonly closing = new Set<Promise<void>>()
 
   constructor(file?: string, private readonly now: () => number = Date.now, private readonly local = false) {
     this.store = new SceneStore(file)
@@ -152,6 +158,27 @@ export class Scenes {
 
   observe(events: StudioEvents) {
     this.events = events
+  }
+
+  usePhoneLink(link: PhoneLink) {
+    this.link = link
+    return async () => {
+      this.link = undefined
+      for (const scene of this.scenes.values()) {
+        this.endLink(scene)
+      }
+      await Promise.all(this.closing)
+    }
+  }
+
+  private endLink(scene: Scene) {
+    const close = scene.endLink
+    scene.endLink = undefined
+    if (close) {
+      const done = close()
+      this.closing.add(done)
+      done.then(() => this.closing.delete(done))
+    }
   }
 
   // Допуск существует ровно до отключения конкретного подтверждённого сокета.
@@ -283,6 +310,7 @@ export class Scenes {
       newPair(scene, this.now())
     } else if (scene.waiting[role]?.client === client) {
       delete scene.waiting[role]
+      if (role === 'phone') this.endLink(scene)
       report(scene)
     }
   }
@@ -300,9 +328,11 @@ export class Scenes {
     }
     if (scene.invite && scene.invite.until <= now) {
       scene.invite = undefined
+      this.endLink(scene)
     }
     if (scene.recovery && scene.recovery.until <= now) {
       scene.recovery = undefined
+      this.endLink(scene)
       if (scene.source?.source === 'phone') {
         this.select(scene.saved.id, 'idle', scene.source.mode)
       }
@@ -466,6 +496,7 @@ export class Scenes {
 
   private revoke(scene: Scene, role: Peer, code: Problem = 'revoked') {
     if (role === 'phone') {
+      this.endLink(scene)
       scene.invite = undefined
       scene.recovery = undefined
     } else {
@@ -507,7 +538,23 @@ export class Scenes {
         this.revoke(scene, 'phone')
         const token = key()
         scene.invite = { hash: hash(token), until: this.now() + inviteMs }
-        client.send({ type: 'invite', key: token, ttl: inviteMs })
+        if (!this.link) {
+          client.send({ type: 'invite', key: token, ttl: inviteMs })
+          return
+        }
+
+        // Пока сайт не подтвердил регистрацию, QR не выдаём. Отмена и
+        // повторный запрос лишают запоздалый ответ права менять сцену.
+        const close = this.link(saved.id, token, (room, ticket) => {
+          if (scene.endLink !== close || !scene.invite || scene.owner !== client) return
+          const ttl = Math.ceil(scene.invite.until - this.now())
+          if (ttl > 0) client.send({ type: 'invite', key: ticket, ttl, room })
+        }, failure => {
+          if (scene.endLink !== close) return
+          this.revoke(scene, 'phone')
+          if (failure) scene.owner?.send({ type: 'error', code: 'unavailable' })
+        })
+        scene.endLink = close
         return
       }
       case 'decide': {

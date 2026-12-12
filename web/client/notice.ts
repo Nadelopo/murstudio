@@ -47,7 +47,9 @@ export function validNotice(entry: Entry['type'], data: unknown): data is Notice
       return fields === 4 && entry === 'create' && matches(data.scene, idPattern) &&
         matches(data.ownerKey, secretPattern) && matches(data.viewerKey, secretPattern)
     case 'invite':
-      return fields === 3 && owner && data.ttl === inviteMs && matches(data.key, secretPattern)
+      return owner && matches(data.key, secretPattern) && (fields === 3 && data.ttl === inviteMs ||
+        fields === 4 && matches(data.room, idPattern) && Number.isInteger(data.ttl) &&
+        Number(data.ttl) > 0 && Number(data.ttl) <= inviteMs)
     case 'activeInvite':
       return fields === 2 && entry === 'owner' && typeof data.ttl === 'number' &&
         Number.isInteger(data.ttl) && data.ttl > 0 && data.ttl <= inviteMs

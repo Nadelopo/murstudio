@@ -22,7 +22,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ obs: [] }>()
 const { scene, state, source, character, seconds, invitation, connected, waiting, error, storageError,
-  expired, open, send, retryStorage } = props.owner
+  expired, open, send, retryStorage, inviting } = props.owner
 const preparing = ref(false)
 let disposed = false
 onBeforeUnmount(() => {
@@ -58,12 +58,13 @@ const inviteLabel = computed(() => {
   if (!props.studio) {
     return 'Подключить телефон'
   }
+  if (inviting.value) return 'Готовим QR…'
   return preparing.value ? 'Проверяем адрес…' : 'Подключить по QR'
 })
 
 async function invite() {
   const current = state.value
-  if (!current || preparing.value) return
+  if (!current || preparing.value || inviting.value) return
 
   preparing.value = true
   try {
@@ -207,7 +208,7 @@ function confirm() {
         <template v-else-if="!studio || ready">
           <p v-if="expired">Время вышло. Получите новый QR-код.</p>
           <p v-else>Подключите телефон к той же сети Wi-Fi. Одноразовый QR действует 90 секунд.</p>
-          <button :class="studio || state.viewer ? 'primary' : 'soft'" :disabled="preparing" @click="invite">
+          <button :class="studio || state.viewer ? 'primary' : 'soft'" :disabled="preparing || inviting" @click="invite">
             <QrCode /> {{ inviteLabel }}
           </button>
         </template>

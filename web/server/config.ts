@@ -4,15 +4,12 @@ import { resolve } from 'node:path'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { isIP } from 'node:net'
 
-export function opensslBinary() {
-  const bundled = ['C:/Program Files/Git/mingw64/bin/openssl.exe', 'C:/Program Files/Git/usr/bin/openssl.exe']
-  return process.platform === 'win32' ? bundled.find(path => existsSync(path)) ?? 'openssl' : 'openssl'
-}
-
 function localCertificate() {
   // Один процесс, один временный сертификат. Ключ остаётся в памяти.
+  const bundled = ['C:/Program Files/Git/mingw64/bin/openssl.exe', 'C:/Program Files/Git/usr/bin/openssl.exe']
+  const binary = process.platform === 'win32' ? bundled.find(path => existsSync(path)) ?? 'openssl' : 'openssl'
   try {
-    const pem = execFileSync(opensslBinary(), [
+    const pem = execFileSync(binary, [
       'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
       '-nodes', '-days', '1', '-subj', '/CN=localhost',
       '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1', '-keyout', '-', '-out', '-',

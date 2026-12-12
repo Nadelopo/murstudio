@@ -319,7 +319,7 @@ export function createOutput(server: Server, scenes: Scenes, phoneInfo: PhoneInf
     if (path === '/_mur/phone') {
       response.setHeader('Content-Type', 'application/json')
       checkPhone(phoneInfo, test)
-        .then(info => response.end(JSON.stringify({ origin: info.origin, error: info.error })))
+          .then(info => response.end(JSON.stringify({ origin: info.origin, error: info.error, hosted: phoneInfo.hosted ? true : undefined })))
         .catch(() => response.end(JSON.stringify({ origin: '', error: 'Проверьте HTTPS и повторите проверку.' })))
       return true
     }

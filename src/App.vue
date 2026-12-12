@@ -38,7 +38,7 @@ const deviceError = ref('')
 const activeLabel = ref('')
 const legacy = ref(preference('mur.legacy'))
 const migrate = ref(false)
-const { origin, problem, checking, check } = usePhoneAddress()
+const { origin, problem, checking, check, hosted } = usePhoneAddress()
 const prepared = ref<'avatar' | 'cutout'>()
 const phoneMode = computed(() => prepared.value ?? view.value.mode)
 const owner = useOwner(() => !legacy.value, () => origin.value, () => phoneMode.value === 'cutout',
@@ -140,7 +140,7 @@ function phonePanel(open: boolean) {
   phoneTab.value = open
   if (!open) {
     prepared.value = undefined
-    if (owner.seconds.value || state.value?.pendingPhone) {
+    if (owner.inviting.value || owner.seconds.value || state.value?.pendingPhone) {
       owner.send({ type: 'revoke', role: 'phone' })
     }
     return
@@ -560,10 +560,11 @@ onBeforeUnmount(() => {
               <div v-if="problem" class="connection-help">
                 <strong>Настроить подключение</strong>
                 <p>{{ problem }}</p>
-                <p>Телефону нужен доступный адрес в общей сети и доверенный сертификат. Инструкция в docs/phone.md.</p>
+                <p v-if="hosted">Для подключения нужен интернет. Камера и микрофон компьютера работают и без него.</p>
+                <p v-else>Проверьте адрес для телефона или запустите студию через pnpm dev --host. Инструкция в docs/phone.md.</p>
                 <button class="soft" :disabled="checking" @click="check">Проверить готовность</button>
               </div>
-              <p v-else-if="checking">Проверяем HTTPS-адрес…</p>
+              <p v-else-if="checking">Проверяем связь со страницей телефона…</p>
               <template v-else-if="needsAvatar">
                 <p>Телефон передаёт мимику без звука. Эфир переключится после сверки фразы.</p>
                 <button class="primary" @click="prepare('avatar')">Перейти в Мимику</button>
@@ -572,7 +573,8 @@ onBeforeUnmount(() => {
             </template>
           </Panel>
           <p v-if="origin && !fromPhone && !legacy" class="address-note">
-            <template v-if="origin.startsWith('https://localhost:')">Тестовый стенд на ПК. Для смартфона нужен HTTPS-домен.</template>
+            <template v-if="hosted">QR откроет сайт Мурстудии. Для связи нужен интернет. Видео с камеры остаётся на телефоне.</template>
+            <template v-else-if="origin.startsWith('https://localhost:')">Тестовый стенд на ПК.</template>
             <template v-else>{{ origin }}/phone доступен на ПК. Проверьте адрес на смартфоне в той же сети.</template>
           </p>
         </template>

@@ -2,7 +2,31 @@ import { once } from 'node:events'
 import { createServer } from 'node:https'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkPhone, type PhoneInfo } from '../../server/phone'
+import { BrowserUnavailable, phoneSite, siteConnection } from '../../server/phoneBrowser'
 import { config } from '../../web/server/config'
+
+describe('Сайт телефона в локальной студии', () => {
+  it('готовность зависит от проверки сайта в браузере', async () => {
+    const hosted = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(new BrowserUnavailable())
+      .mockRejectedValueOnce(new Error('offline'))
+    const entry = { origin: phoneSite, error: '', hosted }
+    expect(await checkPhone(entry, false)).toEqual({ origin: phoneSite, error: '' })
+    expect((await checkPhone(entry, false)).error).toContain('Chrome или Edge')
+    expect((await checkPhone(entry, false)).error).toContain('интернет')
+    expect(hosted).toHaveBeenCalledTimes(3)
+  })
+
+  it('не открывает произвольный адрес и не запускает профиль после закрытия студии', async () => {
+    const hosted = vi.fn()
+    const origin = phoneSite + '.example.org'
+    expect((await checkPhone({ origin, error: '', hosted }, false)).origin).toBe('')
+    expect(hosted).not.toHaveBeenCalled()
+    expect(() => siteConnection(origin)).toThrow()
+    const connection = siteConnection(phoneSite)
+    await connection.close()
+    await expect(connection.check()).rejects.toThrow('Студия закрыта')
+  })
+})
 
 describe('Проверка HTTPS для QR', () => {
   const { tls } = config({})
