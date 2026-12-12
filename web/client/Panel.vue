@@ -148,7 +148,7 @@ function confirm() {
               <button class="soft" @click="ask('phone')"><Unplug /> Отключить телефон</button>
             </template>
             <template v-else-if="state.resumable">
-              <p>Телефон отключился. Он может вернуться в течение двух минут. Для другого телефона отзовите доступ.</p>
+              <p>Телефон может вернуться в течение двух минут. Если нужен новый QR или другой телефон, сначала отзовите доступ.</p>
               <button class="soft" @click="ask('phone')"><Unplug /> Отозвать доступ телефона</button>
             </template>
             <Invite v-else-if="invitation" :url="invitation" :seconds="seconds" @cancel="send({ type: 'revoke', role: 'phone' })" />
