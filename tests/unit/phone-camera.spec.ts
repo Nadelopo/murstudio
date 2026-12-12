@@ -1,0 +1,261 @@
+import { effectScope } from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { demoFrame } from '../../src/core/demo'
+import { measureFace } from '../../src/core/face'
+import { createCamera } from '../../src/media/camera'
+import { usePhoneCamera } from '../../web/client/usePhoneCamera'
+
+vi.mock('../../src/media/camera', () => ({ createCamera: vi.fn() }))
+const open = vi.mocked(createCamera)
+const face = measureFace(demoFrame(0).sample)!
+
+function fakeStream(deviceId = 'front') {
+  const track = Object.assign(new EventTarget(), {
+    readyState: 'live',
+    getSettings: () => ({ deviceId }),
+    stop: vi.fn(),
+  })
+  const stream = {
+    getTracks: () => [track],
+    getVideoTracks: () => [track],
+  } as unknown as MediaStream
+  return { stream, track }
+}
+
+function pending<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+function setup() {
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const orientation = new EventTarget()
+  const browser = Object.assign(new EventTarget(), { screen: { orientation } })
+  const source = fakeStream()
+  const request = vi.fn<MediaDevices['getUserMedia']>().mockResolvedValue(source.stream)
+  const enumerate = vi.fn().mockResolvedValue([
+    { kind: 'videoinput', deviceId: 'front', label: 'Передняя' },
+    { kind: 'videoinput', deviceId: 'back', label: '' },
+    { kind: 'videoinput', deviceId: '', label: 'Скрыта' },
+    { kind: 'audioinput', deviceId: 'microphone', label: 'Микрофон' },
+  ])
+  const mediaDevices = Object.assign(new EventTarget(), { getUserMedia: request, enumerateDevices: enumerate })
+  vi.stubGlobal('navigator', { mediaDevices })
+  vi.stubGlobal('document', page)
+  vi.stubGlobal('window', browser)
+  const output = { pose: vi.fn(), lost: vi.fn(), allowed: vi.fn(() => true) }
+  const driver = { ready: Promise.resolve(), setMode: vi.fn(), close: vi.fn() }
+  open.mockReturnValue(driver)
+  const scope = effectScope()
+  const camera = scope.run(() => usePhoneCamera(output))!
+  const callbacks = () => open.mock.calls[0][1]
+
+  return { ...source, camera, scope, request, enumerate, page, browser, orientation, output, driver, callbacks }
+}
+
+afterEach(() => {
+  vi.resetAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('Камера телефона', () => {
+  it('не включает устройство до нажатия кнопки на видимой странице с разрешённым сеансом', async () => {
+    const { camera, request, enumerate, page, output, driver, stream, track, scope } = setup()
+    expect(request).not.toHaveBeenCalled()
+    output.allowed.mockReturnValue(false)
+    await camera.start()
+    output.allowed.mockReturnValue(true)
+    page.visibilityState = 'hidden'
+    await camera.start()
+    expect(request).not.toHaveBeenCalled()
+    expect(enumerate).not.toHaveBeenCalled()
+    page.visibilityState = 'visible'
+    const first = camera.start()
+    expect(camera.loading.value).toBe(true)
+    await camera.start()
+    await first
+    expect(request).toHaveBeenCalledExactlyOnceWith({
+      audio: false,
+      video: {
+        facingMode: { ideal: 'user' },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+        frameRate: { ideal: 30 },
+      },
+    })
+    expect(driver.setMode).toHaveBeenCalledExactlyOnceWith(false)
+    expect(camera.stream.value).toBe(stream)
+    expect(camera.loading.value).toBe(false)
+    expect(camera.selected.value).toBe('front')
+    expect(camera.devices.value).toEqual([{ id: 'front', name: 'Передняя' }, { id: 'back', name: 'Камера 2' }])
+    scope.stop()
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(driver.close).toHaveBeenCalledOnce()
+  })
+
+  it('выводит только позу и время измерения, калибрует, отражает и сообщает о потере однократно', async () => {
+    const { camera, callbacks, output, scope } = setup()
+    await camera.start()
+    const input = callbacks()
+    input.clear()
+    camera.calibrate()
+    expect(camera.calibrated.value).toBe(false)
+    expect(output.lost).not.toHaveBeenCalled()
+
+    const measured = {
+      ...face,
+      expression: { ...face.expression, blinkLeft: 1, blinkRight: 0, jaw: 0.3 },
+    }
+    input.receive(measured, 125.25)
+    expect(camera.found.value).toBe(true)
+    const call = output.pose.mock.calls[0]
+    expect(call).toHaveLength(2)
+    expect(call[1]).toBe(125.25)
+    expect(call[0]).toMatchObject({ blinkLeft: 0, blinkRight: 1, jaw: 0.3 })
+    expect(Object.keys(call[0]).sort()).toEqual(['blinkLeft', 'blinkRight', 'jaw', 'roll', 'smileLeft', 'smileRight', 'x', 'y'])
+    camera.mirror.value = false
+    camera.calibrate()
+    input.receive(measured, 220)
+    expect(camera.calibrated.value).toBe(true)
+    expect(output.pose.mock.calls[1][0]).toMatchObject({ jaw: 0, blinkLeft: 1, blinkRight: 0 })
+    input.clear()
+    input.clear()
+    input.frozen?.(true)
+    expect(camera.found.value).toBe(false)
+    expect(camera.frozen.value).toBe(true)
+    expect(output.lost).toHaveBeenCalledOnce()
+    output.allowed.mockReturnValue(false)
+    input.receive(measured, 310)
+    expect(output.pose).toHaveBeenCalledTimes(2)
+    scope.stop()
+    expect(output.lost).toHaveBeenCalledOnce()
+  })
+
+  it('при повороте сбрасывает нейтраль и инвалидирует кадр у прежнего драйвера', async () => {
+    const { camera, request, callbacks, output, driver, orientation, scope } = setup()
+    await camera.start()
+    callbacks().receive(face, 100)
+    camera.calibrate()
+    orientation.dispatchEvent(new Event('change'))
+    expect(output.lost).toHaveBeenCalledOnce()
+    expect(camera.calibrated.value).toBe(false)
+    expect(camera.found.value).toBe(false)
+    expect(driver.setMode.mock.calls).toEqual([[false], [false]])
+    expect(driver.close).not.toHaveBeenCalled()
+    callbacks().receive(face, 240)
+    expect(camera.found.value).toBe(true)
+    expect(request).toHaveBeenCalledOnce()
+    scope.stop()
+  })
+
+  it.each(['скрытие', 'pagehide', 'выход'])('отменяет поздний доступ при событии «%s» без автозапуска', async action => {
+    const { camera, request, page, browser, scope, stream, track } = setup()
+    const access = pending<MediaStream>()
+    request.mockReturnValueOnce(access.promise)
+    const start = camera.start()
+    if (action === 'скрытие') {
+      page.visibilityState = 'hidden'
+      page.dispatchEvent(new Event('visibilitychange'))
+      page.visibilityState = 'visible'
+      page.dispatchEvent(new Event('visibilitychange'))
+    } else if (action === 'pagehide') {
+      browser.dispatchEvent(new Event('pagehide'))
+      browser.dispatchEvent(new Event('pageshow'))
+    } else {
+      scope.stop()
+    }
+    access.resolve(stream)
+    await start
+    expect(open).not.toHaveBeenCalled()
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(camera.loading.value).toBe(false)
+    expect(camera.stream.value).toBeNull()
+    expect(request).toHaveBeenCalledOnce()
+    scope.stop()
+  })
+
+  it('не принимает позднюю готовность трекера после паузы', async () => {
+    const { camera, callbacks, driver, output, track, scope } = setup()
+    const loading = pending<void>()
+    driver.ready = loading.promise
+    const start = camera.start()
+    await Promise.resolve()
+    camera.stop('Пауза')
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(driver.close).toHaveBeenCalledOnce()
+    loading.resolve()
+    await start
+    callbacks().receive(face, 100)
+    callbacks().fail(new Error())
+    expect(output.pose).not.toHaveBeenCalled()
+    expect(camera.message.value).toBe('Пауза')
+    expect(camera.loading.value).toBe(false)
+    scope.stop()
+  })
+
+  it('останавливает активную камеру при блокировке и игнорирует кадры старого трекера после возврата', async () => {
+    const { camera, callbacks, request, page, output, track, driver, scope } = setup()
+    await camera.start()
+    callbacks().receive(face, 100)
+    page.visibilityState = 'hidden'
+    page.dispatchEvent(new Event('visibilitychange'))
+    expect(output.lost).toHaveBeenCalledOnce()
+    expect(camera.message.value).toMatch(/после скрытия/)
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(driver.close).toHaveBeenCalledOnce()
+    page.visibilityState = 'visible'
+    page.dispatchEvent(new Event('visibilitychange'))
+    expect(request).toHaveBeenCalledOnce()
+    expect(camera.stream.value).toBeNull()
+
+    const next = fakeStream()
+    request.mockResolvedValueOnce(next.stream)
+    await camera.start()
+    callbacks().receive(face, 200)
+    callbacks().fail(new Error())
+    expect(output.pose).toHaveBeenCalledOnce()
+    expect(camera.stream.value).toBe(next.stream)
+    open.mock.calls[1][1].receive(face, 300)
+    expect(output.pose).toHaveBeenCalledTimes(2)
+    scope.stop()
+  })
+
+  it('при выборе работающей камеры запрашивает точный ID, без замены и перезапуска после отказа', async () => {
+    const { camera, request, track, driver, scope } = setup()
+    await camera.start()
+    const wrong = fakeStream()
+    request.mockResolvedValueOnce(wrong.stream)
+    camera.select('back')
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(driver.close).toHaveBeenCalledOnce()
+    expect(request.mock.calls[1][0]).toMatchObject({ audio: false, video: { deviceId: { exact: 'back' } } })
+    expect(request.mock.calls[1][0]?.video).not.toHaveProperty('facingMode')
+    await Promise.resolve()
+    expect(wrong.track.stop).toHaveBeenCalledOnce()
+    expect(camera.stream.value).toBeNull()
+    expect(camera.message.value).toMatch(/недоступна/)
+    camera.select('front')
+    expect(request).toHaveBeenCalledTimes(2)
+    scope.stop()
+  })
+
+  it.each(['ended', 'fail'])('после отказа можно повторить, при %s камера полностью освобождается', async kind => {
+    const { camera, request, track, callbacks, driver, scope } = setup()
+    request.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+    await camera.start()
+    expect(camera.message.value).toMatch(/запрещён/)
+    await camera.start()
+    expect(camera.message.value).toBe('')
+    if (kind === 'ended') {
+      track.dispatchEvent(new Event('ended'))
+    } else {
+      callbacks().fail(new Error())
+    }
+    expect(camera.message.value).toMatch(/\S/)
+    expect(camera.stream.value).toBeNull()
+    expect(driver.close).toHaveBeenCalledOnce()
+    expect(track.stop).toHaveBeenCalledOnce()
+    scope.stop()
+  })
+})

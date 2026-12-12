@@ -1,0 +1,256 @@
+import { onScopeDispose, ref, shallowRef } from 'vue'
+import { FaceAnimator, type FaceMeasurement, type FacePose } from '../../src/core/face'
+import { createCamera } from '../../src/media/camera'
+import { createDeviceList } from '../../src/media/devices'
+
+type Output = {
+  pose(value: FacePose, capturedAt: number): void
+  lost(): void
+  allowed(): boolean
+}
+
+type Choice = {
+  id: string
+  name: string
+}
+
+type Capture = {
+  source?: MediaStream
+  camera?: ReturnType<typeof createCamera>
+  list?: ReturnType<typeof createDeviceList>
+  ended(): void
+}
+
+const unavailable = 'Камера недоступна. Выберите другую камеру или повторите попытку.'
+const trackingError = 'Ошибка распознавания лица. Включите камеру снова или обновите браузер.'
+
+function failure(reason: unknown) {
+  const name = reason instanceof Error ? reason.name : ''
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Доступ к камере запрещён. Разрешите его в браузере и повторите попытку.'
+  }
+  if (name === 'NotReadableError') {
+    return 'Камера занята. Закройте другие приложения с камерой и повторите попытку.'
+  }
+
+  return unavailable
+}
+
+export function usePhoneCamera(output: Output) {
+  const stream = shallowRef<MediaStream | null>(null)
+  const loading = ref(false)
+  const mirror = ref(true)
+  const calibrated = ref(false)
+  const found = ref(false)
+  const frozen = ref(false)
+  const message = ref('')
+  const devices = ref<Choice[]>([])
+  const selected = ref('')
+  const animator = new FaceAnimator()
+  let latest: FaceMeasurement | undefined
+  let capture: Capture | undefined
+  let disposed = false
+
+  function clear() {
+    latest = undefined
+    animator.resetMotion()
+    if (!found.value) return
+
+    found.value = false
+    output.lost()
+  }
+
+  function reset() {
+    calibrated.value = false
+    animator.reset()
+    clear()
+  }
+
+  function stop(reason = '') {
+    const owner = capture
+    capture = undefined
+    owner?.list?.dispose()
+    if (owner?.source) {
+      for (const track of owner.source.getTracks()) {
+        track.removeEventListener('ended', owner.ended)
+        track.stop()
+      }
+    }
+
+    stream.value = null
+    owner?.camera?.close()
+    loading.value = false
+    frozen.value = false
+    message.value = reason
+    reset()
+  }
+
+  function pause() {
+    if (capture) {
+      stop('Камера выключена после скрытия страницы. Вернитесь в эфир кнопкой.')
+    }
+  }
+
+  function visibility() {
+    if (document.visibilityState !== 'visible') {
+      pause()
+    }
+  }
+
+  function rotate() {
+    const camera = capture?.camera
+    if (!camera) return
+
+    reset()
+    // Внутренний FrameGate сменит поколение, сохранив сам поток и трекер.
+    camera.setMode(false)
+  }
+
+  function allowed() {
+    return !disposed && document.visibilityState === 'visible' && output.allowed()
+  }
+
+  async function start() {
+    if (capture || !allowed()) return
+
+    const owner: Capture = {
+      ended() {
+        if (capture === owner) {
+          stop('Камера отключена. Выберите камеру и включите её снова.')
+        }
+      },
+    }
+    capture = owner
+    loading.value = true
+    message.value = ''
+    const id = selected.value
+
+    try {
+      const source = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          frameRate: { ideal: 30 },
+          ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'user' } }),
+        },
+      })
+      if (capture !== owner) {
+        for (const track of source.getTracks()) {
+          track.stop()
+        }
+        return
+      }
+
+      owner.source = source
+      if (!allowed()) {
+        stop()
+        return
+      }
+      const [track] = source.getVideoTracks()
+      if (!track || track.readyState !== 'live') {
+        owner.ended()
+        return
+      }
+      track.addEventListener('ended', owner.ended)
+      const actual = track.getSettings().deviceId
+      if (id && actual && actual !== id) {
+        stop(unavailable)
+        return
+      }
+
+      stream.value = source
+      owner.list = createDeviceList((inputs, error) => {
+        if (capture !== owner) return
+        message.value = error
+        if (error) return
+
+        const cameras = inputs.filter(input => input.kind === 'videoinput' && input.deviceId)
+        devices.value = cameras.map((input, index) => ({
+          id: input.deviceId,
+          name: input.label || 'Камера ' + (index + 1),
+        }))
+        if (actual && cameras.some(input => input.deviceId === actual)) {
+          selected.value = actual
+        }
+      })
+      owner.list.refresh()
+      const driver = createCamera(source, {
+        receive(face, capturedAt) {
+          if (capture !== owner || loading.value) return
+          if (!allowed()) {
+            clear()
+            return
+          }
+
+          latest = face
+          found.value = true
+          const pose = animator.step(face, capturedAt, { mirror: mirror.value, smoothing: 35 })
+          output.pose(pose, capturedAt)
+        },
+        clear() {
+          if (capture === owner) {
+            clear()
+          }
+        },
+        frozen(value) {
+          if (capture === owner) {
+            frozen.value = value
+          }
+        },
+        fail() {
+          if (capture === owner) {
+            stop(trackingError)
+          }
+        },
+      })
+      owner.camera = driver
+      await driver.ready
+      if (capture !== owner) return
+      if (!allowed()) {
+        stop()
+        return
+      }
+
+      driver.setMode(false)
+      loading.value = false
+    } catch (reason) {
+      if (capture === owner) {
+        stop(stream.value ? trackingError : failure(reason))
+      }
+    }
+  }
+
+  function select(id: string) {
+    if (id === selected.value || disposed) return
+
+    const restart = !!stream.value && !loading.value
+    stop()
+    selected.value = id
+    if (restart) {
+      start()
+    }
+  }
+
+  function calibrate() {
+    if (!latest || !allowed()) return
+
+    animator.calibrate(latest)
+    calibrated.value = true
+  }
+
+  document.addEventListener('visibilitychange', visibility)
+  window.addEventListener('pagehide', pause)
+  window.addEventListener('orientationchange', rotate)
+  window.screen.orientation?.addEventListener('change', rotate)
+  onScopeDispose(() => {
+    disposed = true
+    document.removeEventListener('visibilitychange', visibility)
+    window.removeEventListener('pagehide', pause)
+    window.removeEventListener('orientationchange', rotate)
+    window.screen.orientation?.removeEventListener('change', rotate)
+    stop()
+  })
+
+  return { stream, loading, mirror, calibrated, found, frozen, message, devices, selected, start, stop, select, calibrate }
+}
