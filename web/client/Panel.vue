@@ -7,11 +7,13 @@ import {
 import { characterById } from '../../src/core/characters'
 import type { Owner } from './owner'
 import Decisions from './Decisions.vue'
+import CameraControls from './CameraControls.vue'
 import Invite from './Invite.vue'
 
 
 const props = defineProps<{
   owner: Owner
+  bridging?: boolean
   studio?: boolean
   ready?: boolean
   hideRequests?: boolean
@@ -32,6 +34,7 @@ const phoneStatus = computed(() => {
   if (value?.pendingPhone) {
     return 'Сверьте фразу'
   }
+  if (props.owner.previewReady.value && !value?.connected) return 'В студии'
   if (value?.resumable || value?.failed) {
     return 'Связь потеряна'
   }
@@ -47,6 +50,8 @@ const obsStatus = computed(() => {
   if (state.value?.pendingViewer) {
     return 'Ждём подтверждения'
   }
+  if (props.bridging) return 'Через студию'
+  if (state.value?.failed) return 'Нет прямой связи'
   return state.value?.viewer ? 'Подключён' : 'Ждём OBS'
 })
 const inviteLabel = computed(() => {
@@ -177,24 +182,18 @@ function confirm() {
         </template>
         <button v-else-if="!state.pendingViewer" class="primary" @click="send({ type: 'rotate' })">Создать ссылку OBS</button>
       </section>
-      <section v-if="!state.pendingPhone" class="step">
+      <section v-if="!state.pendingPhone" class="step" :class="{ managed: studio && state.phone }">
         <h2 v-if="!studio"><Smartphone /> Телефон <CircleCheck v-if="state.phone" class="success" /></h2>
         <template v-if="state.phone">
-          <p v-if="state.camera === 'error'" class="error">Камера недоступна. На телефоне проверьте разрешение и нажмите «Включить камеру» ещё раз.</p>
-          <p v-else-if="studio && connected && state.camera === 'off'">Камера выключена. Нажмите «Подмигнуть» для проверки, затем «Включить камеру» на телефоне.</p>
+          <CameraControls v-if="studio" :owner="owner" :bridging="bridging" />
+          <p v-else-if="state.camera === 'error'" class="error">Камера недоступна. На телефоне проверьте разрешение и нажмите «Включить камеру» ещё раз.</p>
           <p v-else-if="state.failed">Связь потеряна. Проверьте общую сеть Wi-Fi и нажмите «Повторить» на телефоне.</p>
-          <template v-else-if="connected && studio && owner.active.value?.mode === 'cutout'">
-            <p v-if="state.camera === 'sharing'">Глаза и рот в эфире. Чтобы вернуть рисунок, нажмите «Скрыть лицо» на телефоне.</p>
-            <p v-else-if="state.camera === 'unsupported'">Вырезы недоступны на этом устройстве. Идёт рисованная мимика. Выберите «Мимика».</p>
-            <p v-else>В эфире только мимика. Проверьте примерку на телефоне и нажмите там «Показать глаза и рот в эфире».</p>
-          </template>
-          <p v-else-if="connected && studio">Живой результат в OBS. Калибровка и зеркало доступны на телефоне.</p>
           <p v-else-if="connected">
             <span v-if="!storageError">Можно закрыть эту вкладку. </span>
             На телефоне оставьте страницу открытой.
           </p>
           <p v-else>{{ state.viewer ? 'Если связь не появится, проверьте общую сеть Wi-Fi и повторите на телефоне.' : 'Телефон готов. Ждём источник OBS.' }}</p>
-          <button class="soft" @click="ask('phone')"><Unplug /> Отключить телефон</button>
+          <button :class="studio ? 'text-action' : 'soft'" @click="ask('phone')"><Unplug /> Отключить телефон</button>
         </template>
         <template v-else-if="state.resumable">
           <p>Телефон может вернуться в течение двух минут. Если нужен новый QR или другой телефон, сначала отзовите доступ.</p>

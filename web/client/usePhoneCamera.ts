@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, shallowRef } from 'vue'
 import { FaceAnimator, type FaceMeasurement, type FacePose } from '../../src/core/face'
+import { validResolution } from '../../src/core/devices'
 import { createCamera, TrackerLoadError } from '../../src/media/camera'
 import { createDeviceList } from '../../src/media/devices'
 import type { CameraStatus } from '../shared/protocol'
@@ -24,7 +25,7 @@ type Capture = {
 }
 
 const trackerTimeoutMs = 90_000
-const unavailable = 'Камера недоступна. Выберите другую камеру или повторите попытку.'
+const unavailable = 'Камера недоступна. Проверьте подключение и включите камеру снова.'
 const trackingError = 'Ошибка распознавания лица. Включите камеру снова или обновите браузер.'
 
 function failure(reason: unknown) {
@@ -44,6 +45,10 @@ export function usePhoneCamera(output: Output) {
   const state = ref<CameraStatus>('off')
   const loading = ref(false)
   const mirror = ref(true)
+  const smoothing = ref(35)
+  const resolution = ref('640x480')
+  const captureId = ref(0)
+  const deviceRevision = ref(0)
   const calibrated = ref(false)
   const found = ref(false)
   const frozen = ref(false)
@@ -82,6 +87,8 @@ export function usePhoneCamera(output: Output) {
     }
 
     stream.value = null
+    selected.value = ''
+    devices.value = []
     owner?.camera?.close()
     loading.value = false
     frozen.value = false
@@ -121,11 +128,12 @@ export function usePhoneCamera(output: Output) {
     const owner: Capture = {
       ended() {
         if (capture === owner) {
-          stop('Камера отключена. Выберите камеру и включите её снова.', 'error')
+          stop('Камера отключена. Проверьте подключение и включите камеру снова.', 'error')
         }
       },
     }
     capture = owner
+    captureId.value++
     loading.value = true
     state.value = 'off'
     // Уведомление о повторе после отказа может синхронно закрыть соединение.
@@ -135,11 +143,12 @@ export function usePhoneCamera(output: Output) {
     const id = selected.value
 
     try {
+      const [width, height] = validResolution(resolution.value).split('x').map(Number)
       const source = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          width: { ideal: width },
+          height: { ideal: height },
           frameRate: { ideal: 30 },
           ...(id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'user' } }),
         },
@@ -172,16 +181,18 @@ export function usePhoneCamera(output: Output) {
       owner.list = createDeviceList((inputs, error) => {
         if (capture !== owner) return
         message.value = error
-        if (error) return
 
         const cameras = inputs.filter(input => input.kind === 'videoinput' && input.deviceId)
+        // Индекс из панели действителен только для того же списка объективов.
+        // Сами deviceId остаются на телефоне даже при смене порядка устройств.
+        if (cameras.length !== devices.value.length || cameras.some((input, i) => input.deviceId !== devices.value[i].id)) {
+          deviceRevision.value++
+        }
         devices.value = cameras.map((input, index) => ({
           id: input.deviceId,
           name: input.label || 'Камера ' + (index + 1),
         }))
-        if (actual && cameras.some(input => input.deviceId === actual)) {
-          selected.value = actual
-        }
+        selected.value = actual && cameras.some(input => input.deviceId === actual) ? actual : ''
       })
       owner.list.refresh()
       const driver = createCamera(source, {
@@ -194,7 +205,7 @@ export function usePhoneCamera(output: Output) {
 
           latest = face
           found.value = true
-          const pose = animator.step(face, capturedAt, { mirror: mirror.value, smoothing: 35 })
+          const pose = animator.step(face, capturedAt, { mirror: mirror.value, smoothing: smoothing.value })
           if (image && output.cutout()) {
             output.pose(pose, capturedAt, face, image)
           } else {
@@ -235,12 +246,13 @@ export function usePhoneCamera(output: Output) {
     }
   }
 
-  function select(id: string) {
-    if (id === selected.value || disposed) return
+  function select(id: string, size = resolution.value) {
+    if ((id === selected.value && size === resolution.value) || disposed) return
 
     const restart = !!stream.value && !loading.value
     stop()
     selected.value = id
+    resolution.value = validResolution(size)
     if (restart) {
       start()
     }
@@ -271,5 +283,5 @@ export function usePhoneCamera(output: Output) {
   }
 
   return { stream, state, loading, mirror, calibrated, found, frozen, message, devices, selected,
-    start, stop, select, calibrate, updateMode }
+    start, stop, select, calibrate, updateMode, reset, smoothing, resolution, captureId, deviceRevision }
 }

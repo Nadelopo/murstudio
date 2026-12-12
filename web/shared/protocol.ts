@@ -34,7 +34,22 @@ export type Entry =
   | { type: 'owner' | 'join' | 'resume' | 'retire'; scene: string; key: string }
   | { type: 'viewer'; scene: string; key: string; binding: string }
 
+export type PreviewSignal = {
+  type: 'previewSignal'
+  session: string
+  description: Description
+}
+
+type PreviewPulse = {
+  type: 'previewPulse'
+  nonce: number
+}
+
+export type PreviewAction = PreviewSignal | { type: 'previewEnable' } | { type: 'previewRetry' }
+
 export type Action =
+  | PreviewAction
+  | PreviewPulse
   | { type: 'set'; character: CharacterId }
   | { type: 'invite' | 'rotate' | 'delete' | 'stop' | 'retry' }
   | {
@@ -78,6 +93,12 @@ export type Overview = {
 
 export type Notice =
   | SourceState
+  | PreviewSignal
+  | PreviewPulse
+  | {
+    type: 'preview'
+    session: string | null
+  }
   | {
     type: 'access'
     token: string

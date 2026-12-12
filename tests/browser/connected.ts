@@ -3,7 +3,7 @@ import jsQR from 'jsqr'
 import { test as base, expect } from './fixture'
 import { visit, btn } from '../web/fixture'
 import { testCamera } from '../web/media'
-import { syntheticCamera } from './synthetic-camera'
+import { inspectCamera, syntheticCamera } from './synthetic-camera'
 import { mobile as phoneOrigin } from '../support/addresses'
 
 type Peers = {
@@ -107,6 +107,24 @@ export async function pair(panel: Page, phone: Page, url?: string) {
 }
 
 export { btn, expect, visit }
+
+// Признак запуска на самом телефоне нужен и после закрытия панели.
+// При повторном разрешении ждём новый результат, а не последний до остановки.
+export async function enable(phone: Page, permission: 'Включить камеру' | 'Только мимика' = 'Включить камеру') {
+  const before = await inspectCamera(phone)
+  await btn(phone, permission).click()
+  await expect(btn(phone, 'Выключить камеру')).toBeVisible({ timeout: 24000 })
+  await expect.poll(async () => {
+    const camera = await inspectCamera(phone)
+    return camera.state === 'live' && camera.processed > before.processed && !!camera.result
+  }, { timeout: 24000 }).toBe(true)
+}
+
+export async function calibrate(panel: Page) {
+  await expect(btn(panel, 'Калибровать')).toBeEnabled({ timeout: 16000 })
+  await btn(panel, 'Калибровать').click()
+  await expect(panel.locator('.calibration')).toContainText('Нейтральное положение сохранено')
+}
 
 export async function desktopCamera(page: Page) {
   await syntheticCamera(page)

@@ -46,14 +46,22 @@ export function observeTiming(role: 'panel' | 'phone' | 'obs') {
     stop = () => observer.disconnect()
   }
 
+  // Отчёт камеры идёт только в студию. Запоминаем сессию ещё до замера,
+  // чтобы совпавший seq из превью не подменил отправку в OBS.
+  const previews = new Set<string>()
   function record(data: unknown, sent: boolean) {
     const time = clock()
+    const pixels = data instanceof ArrayBuffer
+    const value = pixels ? undefined : JSON.parse(String(data))
+    if (sent && value?.control?.kind === 'camera') previews.add(value.session)
     if (!active(time)) return
+    if (sent && previews.size) {
+      const session = pixels ? String.fromCharCode(...new Uint8Array(data, 2, 22)) : value.session
+      if (previews.has(session)) return
+    }
 
     const samples = scope.samples
-    const pixels = data instanceof ArrayBuffer
     const bytes = pixels ? data.byteLength : encode.encode(String(data)).length
-    const value = pixels ? undefined : JSON.parse(String(data))
     if (value?.kind === 'lost' && sent) {
       samples.lost++
     }
@@ -137,7 +145,11 @@ export async function readSamples(page: Page): Promise<Measurement> {
 export function rtcStats(page: Page) {
   return page.evaluate(() => {
     const peers = (window as Probed).connections
-    return { sessions: peers.length, tracks: peers.reduce((sum, pc) => sum + pc.getSenders().length, 0) }
+    return {
+      sessions: peers.length,
+      active: peers.filter(pc => pc.connectionState === 'connected').length,
+      tracks: peers.reduce((sum, pc) => sum + pc.getSenders().length, 0),
+    }
   })
 }
 

@@ -1,6 +1,5 @@
-import { test, btn, expect, visit, invitation, connectOutput, pair, desktopCamera } from './connected'
+import { test, btn, enable, expect, visit, invitation, connectOutput, pair, desktopCamera } from './connected'
 import { blink } from '../web/fixture'
-import { enable } from '../web/media'
 import { inspectCamera, show, syntheticCamera } from './synthetic-camera'
 import { mobile } from '../support/addresses'
 
@@ -21,8 +20,9 @@ test('сначала телефон из Голоса, затем OBS, отка�
   await expect(page.getByRole('dialog', { name: 'QR-код для подключения' })).toBeVisible()
   await page.keyboard.press('Escape')
   await pair(page, phone, link)
-  await expect(page.locator('.pairing')).toContainText('Телефон подтверждён')
-  await expect(phone.getByRole('status')).toHaveText('Ждём OBS')
+  await expect(phone.getByRole('status')).toHaveText('В студии', { timeout: 16000 })
+  await expect(page.locator('.pairing')).toContainText('В студии')
+  expect((await inspectCamera(phone)).requests).toHaveLength(0)
   await connectOutput(page, obs)
   const first = await obs.evaluate(() => performance.timeOrigin)
   await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 16000 })

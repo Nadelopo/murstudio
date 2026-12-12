@@ -73,6 +73,37 @@ it.each(characters)('укладывает вырезки в координата
   ])
 })
 
+it.each(characters)('меняет размер и положение вырезок телефона без обрезки у героя $name', ({ id }) => {
+  const { layer, masks } = scene(id)
+  const atlas = {} as ImageBitmap
+  for (const x of [-30, 30]) {
+    for (const y of [-30, 30]) {
+      for (const size of [70, 130]) {
+        layer.translate.mockClear()
+        layer.drawImage.mockClear()
+        const eyes = { x, y, size }
+        const mouth = { x: -x, y: -y, size: 200 - size }
+        masks.fragments(atlas, { eyes, mouth })
+        expect(layer.translate.mock.calls).toEqual([
+          [-278, -330], [467 + x, 491 + y], [684 + x, 486 + y], [583 - x, 580 - y],
+        ])
+        for (const [i, mask] of [eyes, eyes, mouth].entries()) {
+          const [cx, cy] = layer.translate.mock.calls[i + 1]
+          const [dx, dy, width, height] = layer.drawImage.mock.calls[i].slice(-4)
+          expect(width).toBeCloseTo((i === 2 ? 186 : 183) * mask.size / 100)
+          expect(height).toBeCloseTo((i === 2 ? 128 : 130) * mask.size / 100)
+          expect(dx).toBe(-width / 2)
+          expect(dy).toBe(-height / 2)
+          expect(cx + dx).toBeGreaterThanOrEqual(originalLayer.x)
+          expect(cy + dy).toBeGreaterThanOrEqual(originalLayer.y)
+          expect(cx + dx + width).toBeLessThanOrEqual(originalLayer.x + originalLayer.width)
+          expect(cy + dy + height).toBeLessThanOrEqual(originalLayer.y + originalLayer.height)
+        }
+      }
+    }
+  }
+})
+
 it('пропускает отключённый глаз без смещения ячеек и применяет поворот из редактора', () => {
   const { root, layer, masks } = scene('custom', stageBox)
   const hero = fromPng({ width: 400, height: 400, data: '' }, 'Тест')
@@ -81,7 +112,11 @@ it('пропускает отключённый глаз без смещения
   const layout = customLayout(hero)
   layouts.set(root, layout)
   const image = {} as ImageBitmap
-  masks.fragments(image)
+  masks.fragments(image, {
+    eyes: { x: 30, y: -30, size: 130 },
+    mouth: { x: -30, y: 30, size: 70 },
+  })
+  expect(layout).toEqual(customLayout(hero))
   const { x, y, width, height } = layout.right
   expect(layer.translate.mock.calls).toEqual([[-123, -134], [x, y], [layout.mouth.x, layout.mouth.y]])
   expect(layer.rotate).toHaveBeenNthCalledWith(1, -Math.PI / 6)

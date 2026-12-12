@@ -31,7 +31,7 @@ function uint24(view: DataView, at: number): number {
 }
 
 // Inspect the container and coded dimensions before passing compressed pixels to the decoder.
-function validWebP(data: Uint8Array): boolean {
+export function validWebP(data: Uint8Array): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   if (view.byteLength < 20 || fourCC(view, 0) !== 'RIFF' || view.getUint32(4, true) !== view.byteLength - 8 ||
       fourCC(view, 8) !== 'WEBP') {

@@ -41,7 +41,8 @@ const migrate = ref(false)
 const { origin, problem, checking, check } = usePhoneAddress()
 const prepared = ref<'avatar' | 'cutout'>()
 const phoneMode = computed(() => prepared.value ?? view.value.mode)
-const owner = useOwner(() => !legacy.value, () => origin.value, () => phoneMode.value === 'cutout')
+const owner = useOwner(() => !legacy.value, () => origin.value, () => phoneMode.value === 'cutout',
+  { settings, scene: () => studio.scene })
 const { scene, state, access, waiting } = owner
 const wardrobe = shallowRef<ArtNotice>(emptyWardrobe())
 const phoneTab = ref(false)
@@ -50,7 +51,11 @@ const stopping = ref(false)
 const fromPhone = computed(() => owner.active.value?.source === 'phone')
 const needsAvatar = computed(() => phoneMode.value === 'voice')
 const phoneReady = computed(() => !!origin.value && !needsAvatar.value)
-const presentationMode = computed(() => phoneTab.value ? phoneMode.value : view.value.mode)
+const presentationMode = computed(() => {
+  const active = owner.active.value
+  if (active?.source === 'phone') return active.mode
+  return phoneTab.value ? phoneMode.value : view.value.mode
+})
 const token = computed(() => legacy.value || (!scene.value && !waiting.value) ? '' : access.value || null)
 const uncertain = ref(false)
 const repeatSource = ref<SessionView['source']>('stopped')
@@ -195,11 +200,14 @@ const labels = {
 const status = computed(() => {
   if (disconnected.value) return 'Нет связи'
   if (fromPhone.value) {
-    if (state.value?.failed || state.value?.resumable) {
-      return 'Нет связи'
-    }
-    const camera = state.value?.camera
-    return state.value?.connected && camera && camera !== 'off' && camera !== 'error' ? 'В эфире' : 'Телефон'
+    if (owner.tiles.value) return 'Живое лицо'
+    if (owner.motion.value) return 'Мимика с телефона'
+    if (!owner.previewReady.value && (state.value?.failed || state.value?.resumable)) return 'Нет связи'
+    const report = owner.camera.value
+    if (report?.state === 'searching') return 'Лицо не видно'
+    if (report?.state === 'loading') return 'Загрузка камеры…'
+    if (report?.state === 'frozen') return 'Кадр завис'
+    return 'Телефон'
   }
   if (starting.value) return 'Подключение OBS…'
   if (frozen.value) return 'Кадр завис'
@@ -214,7 +222,9 @@ const status = computed(() => {
 async function selectMode(mode: Mode) {
   if (locked.value) return
 
-  if (phoneTab.value && mode !== 'voice') {
+  // Вкладка «Компьютер» позволяет подготовить замену. До запуска нового
+  // устройства переключатель режима управляет текущим источником в эфире.
+  if ((phoneTab.value || fromPhone.value) && mode !== 'voice') {
     if (fromPhone.value) {
       owner.send({ type: 'phoneMode', mode })
     } else {
@@ -263,11 +273,8 @@ async function demo() {
     if (!access.value || !available.value) return
 
     repeatSource.value = 'demo'
-    studio.session.demo()
-    if (await control.start('', access.value) || !fromPhone.value) {
+    if (await control.start('', access.value, 'demo') || !fromPhone.value) {
       phoneTab.value = false
-    } else {
-      studio.session.stop()
     }
     return
   }
@@ -320,6 +327,7 @@ async function stopOutput() {
 }
 
 function calibrate() {
+  if (fromPhone.value) return owner.operate('calibrate')
   if (transmitting.value) control.calibrate('calibrate')
   else studio.calibrate()
 }
@@ -343,15 +351,16 @@ function greenScreen() {
 
 function reset() {
   const values = defaults()
-  if (view.value.mode === 'voice') {
+  if (presentationMode.value === 'voice') {
     settings.voice = values.voice
     return
   }
 
   settings.face = values.face
-  if (transmitting.value) control.calibrate('reset')
+  if (fromPhone.value) owner.operate('reset')
+  else if (transmitting.value) control.calibrate('reset')
   else studio.resetCalibration()
-  if (view.value.mode === 'cutout') {
+  if (presentationMode.value === 'cutout') {
     settings.eyes = values.eyes
     settings.mouth = values.mouth
   }
@@ -386,10 +395,10 @@ watch([phoneTab, fromPhone, legacy], ([opened, linked, shared]) => {
     check()
   }
 })
-watch(owner.active, active => {
+watch(owner.active, (active, previous) => {
   if (active?.source !== 'phone') return
 
-  phoneTab.value = true
+  if (previous?.source !== 'phone') phoneTab.value = true
   prepared.value = undefined
   studio.session.stop()
   studio.session.switchMode(active.mode)
@@ -503,7 +512,8 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="!obs" class="status" role="status"><span></span>{{ status }}</div>
       <div v-if="!obs && fromPhone" class="performance">
-        {{ state?.camera === 'sharing' ? 'Глаза и рот с телефона в эфире' : 'Живой результат в OBS' }}
+        <template v-if="owner.camera.value?.width">{{ owner.camera.value.width }} × {{ owner.camera.value.height }}</template>
+        <template v-else>{{ owner.previewReady.value ? 'Превью подключено' : owner.previewFailed.value ? 'Нет превью' : 'Ждём превью' }}</template>
       </div>
       <CharacterPicker v-if="!obs" v-model="settings.character" :wardrobe="wardrobe"
         :managed="!!state && !legacy" :authorize="authorizeArt" />
@@ -568,16 +578,16 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>
           <Decisions v-if="!outputOpen && !legacy" :owner="owner" />
-          <p v-if="fromPhone" class="address-note">Телефон отключится при запуске устройства на ПК. Для фонового вывода понадобится новый код из терминала.</p>
+          <p v-if="fromPhone" class="address-note">Пока работает телефон, режим и настройки применяются к нему. Запуск устройства на ПК отключит телефон. Для фонового вывода понадобится новый код из терминала.</p>
         </template>
       </InputSource>
-      <ModeSettings v-if="!phoneTab"
+      <ModeSettings v-if="!phoneTab || (fromPhone && state?.phone)"
         :model-value="settings"
-        :mode="view.mode"
+        :mode="presentationMode"
         :custom="wardrobe.active"
         :level="level"
-        :found="found"
-        :calibrated="calibrated"
+        :found="fromPhone ? owner.camera.value?.state === 'tracking' : found"
+        :calibrated="fromPhone ? !!owner.camera.value?.calibrated : calibrated"
         @calibrate="calibrate"
         @reset="reset"
       />

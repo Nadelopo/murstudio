@@ -1,6 +1,6 @@
 import type { FaceMeasurement, FacePose } from '../core/face'
 import type { Settings } from '../core/settings'
-import { Cutout } from './cutout'
+import { Cutout, type FragmentLayout } from './cutout'
 import { SceneReactions } from '../reactions/scene'
 import { layouts, poseWithinStage, presets, project, stageBox } from '../art/geometry'
 
@@ -154,8 +154,8 @@ export function createScene(root: SVGSVGElement) {
     unmask() {
       showMask(false)
     },
-    fragments(pose: FacePose, image: CanvasImageSource) {
-      masks.fragments(image)
+    fragments(pose: FacePose, image: CanvasImageSource, layout?: FragmentLayout) {
+      masks.fragments(image, layout)
       showMask(true)
       paint(pose)
     },

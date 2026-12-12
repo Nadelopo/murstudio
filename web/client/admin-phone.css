@@ -1,0 +1,49 @@
+@import './phone.css';
+
+/* В отдельной панели камера и калибровка управляются с телефона. */
+.phone { --portrait-height: clamp(210px, 42dvh, 390px); }
+.phone header { padding-bottom: 19px; }
+.portrait, .phone:not(.active) .portrait:has(.online) { height: var(--portrait-height); }
+.phone-controls { gap: 14px; padding-top: 22px; }
+.phone-controls h1 { display: block; font-size: clamp(26px, 2.2vw, 36px); }
+.phone-controls p { font-size: 15px; }
+.phone-controls .safety { margin-top: 6px; font-size: 13.5px; }
+.phone-controls > button, .phone-controls .row button { min-height: 51px; }
+.camera-message { padding: 12px; }
+.camera-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.camera-settings label { font-size: 14px; font-weight: 720; }
+.camera-settings select, .camera-settings .mirror {
+  display: flex;
+  min-height: 0;
+  height: 45px;
+  align-items: center;
+  font-size: 14px;
+  border-radius: 12px;
+  background: white;
+  border: 1px solid #d5cde5;
+  padding: 0 11px;
+}
+.camera-settings select { margin-top: 6px; width: 100%; text-overflow: ellipsis; }
+.mirror[aria-pressed="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); }
+
+@media (max-height: 770px) {
+  .phone-controls { gap: 10px; padding-top: 13px; }
+  .phone-controls > button, .phone-controls .row button { min-height: 46px; }
+  .phone .safety { font-size: 12.5px; }
+}
+@media (orientation: portrait) and (max-height: 815px) {
+  .phone { --portrait-height: clamp(180px, 35dvh, 300px); }
+}
+@media (orientation: landscape) and (max-height: 580px) {
+  .phone { --portrait-height: calc(100dvh - 68px); }
+  .phone header { padding-bottom: 0; }
+  .phone-controls { padding-top: 0; }
+  .phone-controls h1 { font-size: 23px; }
+  .camera-settings { gap: 7px; }
+  .phone .hint { font-size: 13px; }
+}

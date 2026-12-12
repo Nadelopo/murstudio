@@ -1,6 +1,7 @@
 import type { CharacterId } from '../../src/core/characters'
 import { pingMs, type CameraStatus, type Notice, type Peer, type Problem, type SourceState } from '../shared/protocol'
 import { Lease } from './lease'
+import { studioPreview } from './studioPreview'
 import { createRtc } from './rtc'
 import { connect, type Socket } from './socket'
 import { storeRecovery, type Keys } from './keys'
@@ -8,6 +9,12 @@ import { storeRecovery, type Keys } from './keys'
 type Login = ({ type: 'viewer'; binding: string } | { type: 'join' | 'resume' }) & Keys
 export type Phase = 'connecting' | 'pending' | 'waiting' | 'pairing' | 'live' | 'lost' | 'finished'
 type Events = {
+  previewReady?(session: string | null): void
+  previewReceive?(data: string): void
+  previewFailed?(): void
+  previewFragments?(ready: boolean): void
+  approved?(): void
+  revoked?(): void
   camera?(): CameraStatus
   access?(token: string): void
   source?(state: SourceState): void
@@ -51,6 +58,12 @@ export function endpoint(initial: Login, events: Events) {
   let pending = false
   let stopping: Keys | undefined
   let cancelUntil = 0
+  const preview = role === 'phone' && events.previewReady ? studioPreview('phone', command => socket?.send(command), {
+    ready: id => events.previewReady?.(id),
+    receive: data => events.previewReceive?.(data),
+    failed: () => events.previewFailed?.(),
+    fragments: ready => events.previewFragments?.(ready),
+  }) : undefined
 
   function retire() {
     disconnect()
@@ -81,14 +94,17 @@ export function endpoint(initial: Login, events: Events) {
 
   function disconnect() {
     clearTimeout(retryTimer)
+    preview?.reset()
     socket?.close()
     socket = undefined
     events.access?.('')
+    if (role === 'phone') events.revoked?.()
     clearPair()
   }
 
   function lost(code: Problem) {
     disconnect()
+    if (code === 'revoked' && role === 'viewer') events.revoked?.()
     if (finished) {
       if (stopping && !['stopped', 'revoked'].includes(code)) retire()
       else {
@@ -179,11 +195,9 @@ export function endpoint(initial: Login, events: Events) {
         receive(data) {
           if (live && authorized()) events.receive(data)
         },
-        binary(data) {
-          if (live && authorized()) {
-            events.binary?.(data)
-          }
-        },
+        binary: events.binary ? data => {
+          if (live && authorized()) events.binary?.(data)
+        } : undefined,
         fragments(ready) {
           if (live && authorized()) {
             events.fragments?.(ready)
@@ -198,6 +212,10 @@ export function endpoint(initial: Login, events: Events) {
   function update(message: Notice) {
     if (finished) return
     switch (message.type) {
+      case 'preview':
+      case 'previewSignal':
+        preview?.notice(message)
+        break
       case 'access':
         events.access?.(message.token)
         break
@@ -221,6 +239,8 @@ export function endpoint(initial: Login, events: Events) {
         if (message.recovery && role === 'phone') {
           login = { type: 'resume', scene: login.scene, key: message.recovery }
           storeRecovery({ scene: login.scene, key: message.recovery })
+          events.approved?.()
+          if (preview) socket?.send({ type: 'previewEnable' })
         }
         break
       case 'pair':
@@ -245,14 +265,17 @@ export function endpoint(initial: Login, events: Events) {
     if (finished) return
     disconnect()
     events.change('connecting')
-    socket = connect(login, update, lost)
+    socket = connect(login, update, lost, preview?.confirmed)
   }
 
   return {
     start,
     close: disconnect,
+    preview,
+    retryPreview: preview?.retry,
     stop() {
       finished = true
+      preview?.reset()
       clearTimeout(retryTimer)
       clearPair()
       if (role === 'phone') {

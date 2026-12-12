@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
-import { enable } from '../web/media'
 import { artLayout, value } from './art'
-import { btn, connectOutput, desktopCamera, expect, invitation, pair, test, visit } from './connected'
+import { btn, calibrate, connectOutput, desktopCamera, enable, expect, invitation, pair, test, visit } from './connected'
 import { inspectCamera, show } from './synthetic-camera'
 
 // Свой рисунок без готовой разметки или правил. У листика есть отдельная группа.
@@ -79,7 +78,7 @@ test('первый эфир в чистых профилях — свой рис
   await expect(status).toHaveText('Подключено', { timeout: 16000 })
   await neutral(obs)
   await enable(phone)
-  await btn(phone, 'Калибровать').click()
+  await calibrate(page)
   await expect(page.locator('.connection-list')).toContainText('В эфире')
   await page.close()
   await show(phone, 2)

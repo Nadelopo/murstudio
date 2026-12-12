@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { inviteMs, leaseMs, type Action, type CameraStatus, type Entry, type Notice, type Peer,
-  type Pending, type Problem, type Request, type Role, type SourceState } from '../shared/protocol'
+  type Pending, type PreviewAction, type Problem, type Request, type Role, type SourceState } from '../shared/protocol'
 import { maxScenes, SceneStore, type SavedScene } from './store'
 
 export type Client = {
@@ -38,13 +38,17 @@ type Scene = {
   invite?: Temporary
   recovery?: Temporary
   pair?: Pair
+  preview?: Pick<Pair, 'id' | 'next'>
 }
 
 type Membership = {
   scene: Scene
   role: Role
   token?: string
+  previewUntil?: number
 }
+
+type PreviewRequest = PreviewAction | Extract<Action, { type: 'previewPulse' }>
 
 type StudioEvents = {
   invalidate(token: string): void
@@ -102,6 +106,22 @@ function newPair(scene: Scene, now: number) {
     next: 'offer',
   } : undefined
   announce(scene)
+}
+
+function newPreview(scene: Scene) {
+  scene.preview = { id: id(), next: 'offer' }
+  const notice: Notice = { type: 'preview', session: scene.preview.id }
+  scene.owner?.send(notice)
+  scene.phone?.send(notice)
+}
+
+function endPreview(scene: Scene) {
+  if (!scene.preview) return
+
+  scene.preview = undefined
+  const notice: Notice = { type: 'preview', session: null }
+  scene.owner?.send(notice)
+  scene.phone?.send(notice)
 }
 
 // Входные команды проверяет транспорт. Здесь проверяются полномочия,
@@ -219,7 +239,10 @@ export class Scenes {
         return
       }
 
-      if (member.role === 'owner') {
+      if (message.type === 'previewEnable' || message.type === 'previewRetry' ||
+          message.type === 'previewSignal' || message.type === 'previewPulse') {
+        this.preview(member, client, message)
+      } else if (member.role === 'owner') {
         this.control(member.scene, client, message)
       } else {
         this.route(member.scene, client, member.role, message)
@@ -247,8 +270,12 @@ export class Scenes {
     }
     if (role === 'owner') {
       scene.owner = undefined
+      endPreview(scene)
     } else if (scene[role] === client) {
       scene[role] = undefined
+      if (role === 'phone') {
+        endPreview(scene)
+      }
       if (role === 'phone' && scene.recovery) {
         scene.recovery.until = this.now() + resumeMs
       }
@@ -268,6 +295,9 @@ export class Scenes {
 
   private expire(scene: Scene) {
     const now = this.now()
+    if (scene.preview && !this.previewAllowed(scene, now)) {
+      endPreview(scene)
+    }
     if (scene.invite && scene.invite.until <= now) {
       scene.invite = undefined
     }
@@ -440,6 +470,9 @@ export class Scenes {
       scene.recovery = undefined
     } else {
       scene.phone?.send({ type: 'withdrawn' })
+      // Панель сразу закрывает старый канал. Предложение для нового
+      // придёт с телефона только после обработки отзыва и остановки камеры.
+      if (scene.preview) newPreview(scene)
     }
 
     const client = scene[role] ?? scene.waiting[role]?.client
@@ -526,7 +559,54 @@ export class Scenes {
     }
   }
 
-  private route(scene: Scene, client: Client, role: Peer, message: Action) {
+  private previewAllowed(scene: Scene, now: number) {
+    return scene.source?.source === 'phone' && !!scene.owner && !!scene.phone &&
+      (this.members.get(scene.owner)?.previewUntil ?? 0) > now &&
+      (this.members.get(scene.phone)?.previewUntil ?? 0) > now
+  }
+
+  // Отдельное согласование для панели. Перезапуск превью не изменяет
+  // сессию OBS, доступ к смартфону или подтверждение отправки вырезов.
+  private preview(member: Membership, client: Client, message: PreviewRequest) {
+    const { scene, role } = member
+    if (role === 'viewer') {
+      this.reject(client, 'denied')
+      return
+    }
+    if (!scene.source) return
+
+    const now = this.now()
+    if (message.type === 'previewPulse') {
+      client.send(message)
+      if (member.previewUntil === undefined) return
+      member.previewUntil = now + leaseMs
+    } else if (message.type === 'previewEnable') {
+      member.previewUntil = now + leaseMs
+    }
+
+    if (!this.previewAllowed(scene, now)) return
+
+    if (message.type !== 'previewSignal') {
+      if (scene.preview && message.type !== 'previewRetry') return
+
+      newPreview(scene)
+      return
+    }
+
+    const handshake = scene.preview
+    if (!handshake || handshake.id !== message.session) return
+
+    const { type } = message.description
+    if (handshake.next !== type || (role === 'phone') !== (type === 'offer')) {
+      this.reject(client, 'invalid')
+      return
+    }
+    handshake.next = type === 'offer' ? 'answer' : null
+    const other = role === 'phone' ? scene.owner : scene.phone
+    other!.send(message)
+  }
+
+  private route(scene: Scene, client: Client, role: Peer, message: Exclude<Action, PreviewRequest>) {
     if (message.type === 'retry') {
       newPair(scene, this.now())
       return

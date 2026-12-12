@@ -26,6 +26,7 @@ export function validNotice(entry: Entry['type'], data: unknown): data is Notice
   const owner = entry === 'create' || entry === 'owner'
   const phone = entry === 'join' || entry === 'resume'
   const peer = phone || entry === 'viewer'
+  const preview = owner || phone
 
   switch (data.type) {
     case 'access':
@@ -36,6 +37,10 @@ export function validNotice(entry: Entry['type'], data: unknown): data is Notice
         (data.mode === 'voice' || data.mode === 'avatar' || data.mode === 'cutout')
     case 'pulse':
       return fields === 1
+    case 'previewPulse':
+      return fields === 2 && preview && Number.isSafeInteger(data.nonce) && Number(data.nonce) > 0
+    case 'preview':
+      return fields === 2 && preview && (data.session === null || matches(data.session, idPattern))
     case 'error':
       return fields === 2 && problems.some(code => data.code === code)
     case 'created':
@@ -67,9 +72,10 @@ export function validNotice(entry: Entry['type'], data: unknown): data is Notice
     case 'lease':
       return fields === 3 && peer && matches(data.session, idPattern) && Number.isSafeInteger(data.nonce) &&
         Number(data.nonce) >= 0
+    case 'previewSignal':
     case 'signal': {
       const offer = data.description
-      if (fields !== 3 || !peer || !matches(data.session, idPattern) ||
+      if (fields !== 3 || !(data.type === 'previewSignal' ? preview : peer) || !matches(data.session, idPattern) ||
           !record(offer) || Object.keys(offer).length !== 2 ||
           offer.type !== (phone ? 'answer' : 'offer') || typeof offer.sdp !== 'string' ||
           offer.sdp.length > 16 * 1024) return false

@@ -31,7 +31,7 @@ export class FragmentReceiver {
   constructor(
     private readonly session: string,
     private readonly generation: number,
-    private readonly draw: (pose: FacePose, image: ImageBitmap) => void,
+    private readonly draw: (pose: FacePose, image: ImageBitmap, expires: number, data: Uint8Array<ArrayBuffer>) => void,
     private readonly clear: () => void,
     private readonly now = () => performance.now(),
     private readonly decode = decodeWebP,
@@ -126,7 +126,7 @@ export class FragmentReceiver {
       this.lastDrawn = frame.stamp.seq
       clearTimeout(this.visible)
       this.visible = setTimeout(() => this.hide(), Math.floor(left))
-      this.draw(frame.pose, image)
+      this.draw(frame.pose, image, frame.expires, data)
     } catch {
       // При ошибке отрисовки мог остаться частично обновлённый холст.
       // Сбой декодирования не затрагивает предыдущую вставку и её таймер.

@@ -3,32 +3,15 @@ import { cpus, platform, release, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Page } from '@playwright/test'
-import { btn, connectOutput, desktopCamera, expect, pair, test } from './connected'
+import { btn, connectOutput, desktopCamera, enable, expect, pair, test } from './connected'
 import { loadArt, value } from './art'
 import { inspectCamera } from './synthetic-camera'
-import { enable } from '../web/media'
 import { recordOutput } from '../support/recording'
 import { instrumentCamera } from '../support/sampling'
 import { observeTiming, readSamples, rtcStats, sampleCpu, startSampling, summarize } from '../support/measure'
 
-const allow = 'Показать глаза и рот в эфире'
 const slices = ['computer', 'phone', 'fragments'] as const
 type Phase = typeof slices[number]
-
-async function showFragments(phone: Page, obs: Page) {
-  let clicks = 0
-  await expect.poll(async () => {
-    if (await obs.locator('#inserts').getAttribute('visibility') === 'visible') {
-      return true
-    }
-    if (await btn(phone, allow).isVisible() && await btn(phone, allow).isEnabled()) {
-      await btn(phone, allow).click({ timeout: 5000 })
-      clicks++
-    }
-    return false
-  }, { timeout: 15000, intervals: [100, 200, 300] }).toBe(true)
-  return clicks
-}
 
 async function measure(mode: Phase, sender: Page, obs: Page, seconds: number) {
   const from = Date.now() + 400
@@ -36,7 +19,6 @@ async function measure(mode: Phase, sender: Page, obs: Page, seconds: number) {
   await Promise.all([startSampling(sender, from, to), startSampling(obs, from, to)])
   await delay(Math.max(0, from - Date.now()))
   const cpu = sampleCpu()
-  let reapproved = 0
   let next = from + 60000
   while (Date.now() < to) {
     await delay(Math.min(1000, to - Date.now()))
@@ -44,18 +26,12 @@ async function measure(mode: Phase, sender: Page, obs: Page, seconds: number) {
       console.info(mode, Math.round((Date.now() - from) / 1000), 'с')
       next += 60000
     }
-    // Если трекер потерял лицо, телефон сам не возвращает вырезы.
-    // Действие тестировщика учитываем отдельно, прежнее лицо должно исчезнуть.
-    if (mode === 'fragments' && await btn(sender, allow).isVisible() && await btn(sender, allow).isEnabled()) {
-      await expect(obs.locator('#inserts')).toHaveAttribute('visibility', 'hidden')
-      reapproved += await showFragments(sender, obs)
-    }
   }
 
   const end = sampleCpu()
   const [sent, received] = await Promise.all([readSamples(sender), readSamples(obs)])
   const metrics = summarize(sent, received, seconds, cpu, end, from)
-  console.info(mode, JSON.stringify({ ...metrics, reapproved }))
+  console.info(mode, JSON.stringify(metrics))
   expect(metrics.motion.worker?.p50).toBeGreaterThan(0)
   expect(metrics.motion.age?.p95).toBeLessThan(300)
   expect(metrics.motion.paired).toBeGreaterThan(seconds)
@@ -68,7 +44,7 @@ async function measure(mode: Phase, sender: Page, obs: Page, seconds: number) {
     expect(metrics.masks).toBe(0)
     expect(metrics.fragments.sent).toBe(0)
   }
-  return { mode, from, ...metrics, reapproved }
+  return { mode, from, ...metrics }
 }
 
 test('запись трёх источников на одном приёмнике с измерением задержек', async ({ browser, page, phone, obs }) => {
@@ -83,6 +59,12 @@ test('запись трёх источников на одном приёмни�
   await obs.addInitScript(observeTiming, 'obs' as const)
   await phone.addInitScript(instrumentCamera)
   await phone.addInitScript(observeTiming, 'phone' as const)
+  let previewRetries = 0
+  phone.on('websocket', socket => {
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload === 'string' && JSON.parse(payload).type === 'previewRetry') previewRetries++
+    })
+  })
   await page.goto('/')
   const editor = await loadArt(page, {
     name: 'Мандарин.svg', mimeType: 'image/svg+xml', buffer: readFileSync('docs/examples/mandarin.svg'),
@@ -113,7 +95,7 @@ test('запись трёх источников на одном приёмни�
     host: { os: platform(), release: release(), browser: browser.version(), cpu: cpus()[0].model,
       logical: cpus().length, ram: totalmem() },
     started: Date.now(),
-    initialApprovals: 0, phases: [] as Awaited<ReturnType<typeof measure>>[],
+    phases: [] as Awaited<ReturnType<typeof measure>>[],
   }
   console.info('Каталог записи', folder)
   const stop = await recordOutput(obs, file)
@@ -125,20 +107,28 @@ test('запись трёх источников на одном приёмни�
     await pair(page, phone)
     await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 16000 })
     await enable(phone)
+    await expect(btn(page, 'Калибровать')).toBeEnabled({ timeout: 16000 })
     report.phases.push(await measure('phone', phone, obs, seconds))
     save()
 
     await btn(page, 'Живое лицо').click()
-    await expect(btn(phone, allow)).toBeEnabled({ timeout: 15000 })
+    await expect(page.locator('#inserts')).toHaveAttribute('visibility', 'visible', { timeout: 15000 })
+    await expect(obs.locator('#inserts')).toHaveAttribute('visibility', 'visible', { timeout: 15000 })
+    expect(await rtcStats(phone)).toEqual({ sessions: 2, active: 2, tracks: 0 })
+    expect(previewRetries).toBe(0)
     await page.close()
-    report.initialApprovals = await showFragments(phone, obs)
-    expect(report.initialApprovals).toBeGreaterThan(0)
     report.phases.push(await measure('fragments', phone, obs, seconds))
     expect(await obs.evaluate(() => performance.timeOrigin)).toBe(documentId)
     await expect(phone.getByRole('status')).toHaveText('Подключено')
     await expect(obs.locator('#cat')).toHaveAttribute('data-character', 'custom')
-    expect(await rtcStats(phone)).toEqual({ sessions: 1, tracks: 0 })
-    expect(await rtcStats(obs)).toEqual({ sessions: 1, tracks: 0 })
+    // Закрытие RTC иногда опережает закрытие сокета панели. При такой
+    // очередности телефон может один раз запросить повтор превью.
+    const stats = await rtcStats(phone)
+    console.info('После закрытия панели', stats, { previewRetries })
+    expect(previewRetries).toBeLessThanOrEqual(1)
+    expect(stats.sessions).toBeLessThanOrEqual(2 + previewRetries)
+    expect(stats).toMatchObject({ active: 1, tracks: 0 })
+    expect(await rtcStats(obs)).toEqual({ sessions: 1, active: 1, tracks: 0 })
     expect((await inspectCamera(phone)).requests).toHaveLength(1)
     expect((await inspectCamera(phone)).workers).toBe(1)
   } finally {

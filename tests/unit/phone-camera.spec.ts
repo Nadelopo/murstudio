@@ -258,8 +258,60 @@ describe('Камера телефона', () => {
     expect(wrong.track.stop).toHaveBeenCalledOnce()
     expect(camera.stream.value).toBeNull()
     expect(camera.message.value).toMatch(/недоступна/)
+    expect(camera.selected.value).toBe('')
+    expect(camera.devices.value).toEqual([])
     camera.select('front')
     expect(request).toHaveBeenCalledTimes(2)
+    scope.stop()
+  })
+
+  it.each(['ended', 'error', 'stop'])('после %s снова начинает с фронтальной камеры только по кнопке', async cause => {
+    const { camera, request, scope } = setup()
+    const rear = fakeStream('back')
+    await camera.start()
+    if (cause === 'error') request.mockRejectedValueOnce(new DOMException('No lens', 'NotFoundError'))
+    else request.mockResolvedValueOnce(rear.stream)
+
+    camera.select('back')
+    await Promise.resolve()
+    await Promise.resolve()
+    if (cause === 'ended') rear.track.dispatchEvent(new Event('ended'))
+    if (cause === 'stop') camera.stop()
+    expect(camera.stream.value).toBeNull()
+    expect(camera.selected.value).toBe('')
+    expect(camera.devices.value).toEqual([])
+    expect(request).toHaveBeenCalledTimes(2)
+    await camera.start()
+    expect(request.mock.calls[2][0]?.video).toMatchObject({ facingMode: { ideal: 'user' } })
+    expect(request.mock.calls[2][0]?.video).not.toHaveProperty('deviceId')
+    scope.stop()
+  })
+
+  it('отменяет старые индексы при перестановке, добавлении или потере камер', async () => {
+    const { camera, request, enumerate, scope } = setup()
+    await camera.start()
+    const update = async () => {
+      navigator.mediaDevices.dispatchEvent(new Event('devicechange'))
+      await Promise.resolve()
+      return camera.deviceRevision.value
+    }
+    const capture = camera.captureId.value
+    const first = camera.deviceRevision.value
+    expect(await update()).toBe(first)
+    enumerate.mockResolvedValueOnce([
+      { kind: 'videoinput', deviceId: 'back' },
+      { kind: 'videoinput', deviceId: 'front' },
+    ])
+    const swapped = await update()
+    expect(swapped).toBeGreaterThan(first)
+    expect(camera.devices.value[1].id).toBe('front')
+    enumerate.mockRejectedValueOnce(new Error('permissions'))
+    const unavailable = await update()
+    expect(unavailable).toBeGreaterThan(swapped)
+    expect(camera.devices.value).toHaveLength(0)
+    expect(await update()).toBeGreaterThan(unavailable)
+    expect(camera.captureId.value).toBe(capture)
+    expect(request).toHaveBeenCalledOnce()
     scope.stop()
   })
 

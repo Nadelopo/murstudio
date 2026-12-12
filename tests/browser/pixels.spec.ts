@@ -50,7 +50,16 @@ test('движущиеся метки — совпадение снимка и �
     }
 
     expect(positions.size).toBe(2)
-    const pixels = await canvasPixels(page)
+    // При задержке кадра студия очищает холст. Проверяем цвета и края на
+    // первом видимом образце, не дожидаясь совпадения самих значений.
+    let pixels = await canvasPixels(page)
+    if (!pixels.visible) {
+      expect(pixels.opaque + pixels.feather).toBe(0)
+      await expect.poll(async () => {
+        pixels = await canvasPixels(page)
+        return pixels.visible
+      }).toBe(true)
+    }
     expect(pixels.unmasked).toBe(0)
     expect(pixels.sourceBackground).toBe(0)
     expect(pixels.feather).toBeGreaterThan(5000)

@@ -1,21 +1,7 @@
-import { effectScope } from 'vue'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { demoFrame } from '../../src/core/demo'
-import { measureFace, type FacePose } from '../../src/core/face'
-import { encodeWebP, supportsWebP } from '../../web/client/codec'
-import { useFaceShare } from '../../web/client/useFaceShare'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { FacePose } from '../../src/core/face'
 import { parseRequest } from '../../web/server/request'
-import { packFragments } from '../../web/shared/fragments'
 import { MotionReceiver, MotionSender } from '../../web/shared/motion'
-
-vi.mock(import('../../web/client/codec'), () => ({ supportsWebP: vi.fn(), encodeWebP: vi.fn() }))
-vi.mock(import('../../web/shared/fragments'), () => ({ packFragments: vi.fn() }))
-vi.mock('../../src/scene/fragments', () => ({
-  FaceTiles: class {
-    draw() {}
-    clear() {}
-  },
-}))
 
 const session = 'h'.repeat(22)
 const pose: FacePose = {
@@ -32,49 +18,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
-
-function share() {
-  const port = { openFragments: vi.fn(), writable: () => true, sendFragments: vi.fn() }
-  const scope = effectScope()
-  const face = scope.run(() => useFaceShare(() => port, vi.fn()))!
-  onTestFinished(() => scope.stop())
-  face.generation.value = 7
-  face.begin()
-
-  return { face, port }
-}
-
-async function encoding() {
-  vi.stubGlobal('document', { hidden: false })
-  vi.mocked(supportsWebP).mockResolvedValue(true)
-  // Формат контейнера проверяем отдельно. Здесь достаточно различать номера отправленных кадров.
-  vi.mocked(packFragments).mockImplementation(stamp => new Uint8Array([stamp.seq]).buffer)
-  const callbacks: ((value: Blob | null) => void)[] = []
-  vi.mocked(encodeWebP).mockImplementation(() => new Promise<Blob | null>(resolve => {
-    callbacks.push(resolve)
-  }))
-
-  const { face, port } = share()
-  const measurement = measureFace(demoFrame(0).sample)!
-  const bitmap = {} as ImageBitmap
-  face.capability(7, true)
-  await Promise.resolve()
-  face.channel(true)
-  face.draw(measurement, bitmap, true)
-  face.show()
-
-  function draw(seq: number) {
-    vi.advanceTimersByTime(10)
-    face.draw(measurement, bitmap, true, { session, generation: 7, seq, capturedAt: performance.now() })
-  }
-
-  async function finish(index: number) {
-    callbacks[index](new Blob(['frame'], { type: 'image/webp' }))
-    await vi.advanceTimersByTimeAsync(0)
-  }
-
-  return { face, port, draw, finish }
-}
 
 function pair(skew = 0) {
   const uplink: string[] = []
@@ -97,129 +40,6 @@ function pair(skew = 0) {
 }
 
 describe('Согласование вырезов', () => {
-  it.each([
-    { local: true, remote: true },
-    { local: true, remote: false },
-    { local: false, remote: true },
-    { local: false, remote: false },
-  ])('WebP на телефоне $local, в OBS $remote', async ({ local, remote }) => {
-    vi.mocked(supportsWebP).mockResolvedValue(local)
-    const { face, port } = share()
-    const { viewer, sync } = pair()
-    await Promise.resolve()
-    face.capability(6, true)
-    expect(port.openFragments).not.toHaveBeenCalled()
-
-    viewer.configure(7, remote)
-    viewer.start()
-    const ping = sync()
-    expect(ping).toMatchObject({ generation: 7, webp: remote })
-    face.capability(ping!.generation!, ping!.webp!)
-    expect(port.openFragments).toHaveBeenCalledTimes(local && remote ? 1 : 0)
-    expect(face.ready.value).toBe(false)
-    face.channel(true)
-    expect(face.ready.value).toBe(local && remote)
-    expect(face.unsupported.value).toBe(!(local && remote))
-    expect(face.sharing.value).toBe(false)
-    expect(port.sendFragments).not.toHaveBeenCalled()
-
-    face.disconnect()
-    viewer.close()
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('учитывает возвращение OBS до завершения локальной пробы WebP', async () => {
-    vi.mocked(supportsWebP).mockResolvedValue(true)
-    const { face, port } = share()
-    face.capability(7, false)
-    face.capability(7, true)
-    expect(port.openFragments).not.toHaveBeenCalled()
-    await Promise.resolve()
-
-    expect(port.openFragments).toHaveBeenCalledOnce()
-    face.channel(true)
-    expect(face.unsupported.value).toBe(false)
-    expect(face.ready.value).toBe(true)
-    expect(face.sharing.value).toBe(false)
-  })
-
-  it('занятый канал оставляет примерку локальной до нового явного согласия', async () => {
-    const { face, port, draw, finish } = await encoding()
-    face.hide()
-    port.writable = () => false
-    face.show()
-    expect(face.blocked.value).toBe(true)
-    expect(face.sharing.value).toBe(false)
-
-    port.writable = () => true
-    draw(1)
-    expect(encodeWebP).not.toHaveBeenCalled()
-    face.show()
-    expect(face.blocked.value).toBe(false)
-    draw(2)
-    await finish(0)
-    expect(port.sendFragments).toHaveBeenCalledExactlyOnceWith(new Uint8Array([2]).buffer)
-    face.hide()
-    port.writable = () => false
-    face.show()
-    face.clear()
-    expect(face.blocked.value).toBe(false)
-    expect(face.sharing.value).toBe(false)
-  })
-
-  it('после скрытия и повторного согласия отправляет новый кадр, даже если первое кодирование зависло', async () => {
-    const { face, port, draw, finish } = await encoding()
-    draw(1)
-    draw(2)
-    expect(encodeWebP).toHaveBeenCalledOnce()
-    face.hide()
-    draw(3)
-    expect(encodeWebP).toHaveBeenCalledOnce()
-
-    face.show()
-    draw(4)
-    draw(5)
-    expect(encodeWebP).toHaveBeenCalledTimes(2)
-    await finish(1)
-    expect(port.sendFragments).toHaveBeenCalledExactlyOnceWith(new Uint8Array([4]).buffer)
-
-    draw(6)
-    await finish(0)
-    draw(7)
-    expect(encodeWebP).toHaveBeenCalledTimes(3)
-    expect(face.sharing.value).toBe(true)
-    expect(port.sendFragments).toHaveBeenCalledOnce()
-    await finish(2)
-    expect(port.sendFragments).toHaveBeenCalledTimes(2)
-    expect(port.sendFragments).toHaveBeenLastCalledWith(new Uint8Array([6]).buffer)
-  })
-
-  it('не накапливает более двух зависших кодирований при повторном скрытии', async () => {
-    const { face, port, draw, finish } = await encoding()
-    for (const seq of [1, 2, 3, 4]) {
-      draw(seq)
-      face.hide()
-      face.show()
-    }
-
-    expect(encodeWebP).toHaveBeenCalledTimes(2)
-    await finish(1)
-    await finish(0)
-    expect(port.sendFragments).not.toHaveBeenCalled()
-  })
-
-  it('пропускает кодирование длиной 300 мс и отправляет следующий свежий кадр', async () => {
-    const { port, draw, finish } = await encoding()
-    draw(1)
-    vi.advanceTimersByTime(300)
-    await finish(0)
-    expect(port.sendFragments).not.toHaveBeenCalled()
-
-    draw(2)
-    await finish(1)
-    expect(port.sendFragments).toHaveBeenCalledExactlyOnceWith(new Uint8Array([2]).buffer)
-  })
-
   it('без поддержки в OBS передаёт позу, переход к Мимике убирает расширения протокола', () => {
     const { viewer, sender, sync, deliver, phoneNow, paint, downlink, uplink, clear } = pair()
     viewer.configure(4, false)

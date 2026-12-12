@@ -6,6 +6,8 @@ import { featureBox, layouts, presets, stageBox, type Layout } from '../art/geom
 import { features } from '../art/model'
 import { MaskedPatch, orderedCrops } from './fragments'
 
+export type FragmentLayout = Pick<Settings, 'eyes' | 'mouth'>
+
 type Crops = FaceMeasurement['crops']
 type Target = {
   x: number
@@ -107,7 +109,7 @@ export class Cutout {
     })
   }
 
-  fragments(atlas: CanvasImageSource) {
+  fragments(atlas: CanvasImageSource, settings?: FragmentLayout) {
     this.compose((root, layout) => {
       const id = root.dataset.character
       const preset = presets.get(isCharacter(id) ? id : 'cat')!
@@ -116,6 +118,16 @@ export class Cutout {
         const dest = layout?.[key] ?? featureBox(stageBox, preset.face[key])
         if (!dest.enabled) continue
 
+        // Для встроенных героев featureBox создаёт новую область в координатах
+        // головы. Свою разметку из редактора оставляем без изменений.
+        if (!layout && settings) {
+          const mask = key === 'mouth' ? settings.mouth : settings.eyes
+          const scale = mask.size / 100
+          dest.x += mask.x
+          dest.y += mask.y
+          dest.width *= scale
+          dest.height *= scale
+        }
         this.place(atlas, dest, index)
       }
     })

@@ -31,7 +31,7 @@ test('перехват управления останавливает лока�
   await expect.poll(async () => (await inspectCamera(page)).state).toBe('ended')
   await expect(page.locator('main')).toHaveAttribute('data-source', 'stopped')
   await pair(second, phone, qr)
-  await expect(phone.getByRole('status')).toHaveText('Ждём OBS')
+  await expect(phone.getByRole('status')).toHaveText('В студии', { timeout: 16000 })
   expect((await inspectCamera(page)).requests).toHaveLength(1)
   expect((await inspectCamera(phone)).requests).toHaveLength(0)
   await btn(phone, 'Стоп').click()

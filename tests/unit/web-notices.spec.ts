@@ -16,6 +16,16 @@ const cases: { message: Notice; roles: string[] }[] = [
   { message: { type: 'source', source: 'phone', generation: 1, mode: 'avatar' }, roles: [...owner, ...peers] },
   { message: { type: 'error', code: 'revoked' }, roles: all },
   { message: { type: 'pulse' }, roles: all },
+  { message: { type: 'previewPulse', nonce: 1 }, roles: [...owner, ...phone] },
+  { message: { type: 'preview', session: null }, roles: [...owner, ...phone] },
+  { message: { type: 'preview', session: scene }, roles: [...owner, ...phone] },
+  { message: { type: 'previewSignal', session: scene, description: { type: 'offer', sdp } }, roles: owner },
+  { message: { type: 'previewSignal', session: scene, description: { type: 'answer', sdp } }, roles: phone },
+  { message: { type: 'previewPulse', nonce: 1 }, roles: [...owner, ...phone] },
+  { message: { type: 'preview', session: null }, roles: [...owner, ...phone] },
+  { message: { type: 'preview', session: scene }, roles: [...owner, ...phone] },
+  { message: { type: 'previewSignal', session: scene, description: { type: 'offer', sdp } }, roles: owner },
+  { message: { type: 'previewSignal', session: scene, description: { type: 'answer', sdp } }, roles: phone },
   { message: { type: 'created', scene, ownerKey: key, viewerKey: 'y'.repeat(43) }, roles: ['create'] },
   { message: { type: 'invite', ttl: 90000, key }, roles: owner },
   { message: { type: 'activeInvite', ttl: 42800 }, roles: ['owner'] },
@@ -54,6 +64,10 @@ it('отбрасывает повреждённые или неуместные 
     { type: 'pending', phrase: key }, { type: 'invite', key, ttl: 90001 },
     { type: 'activeInvite', ttl: 500, key }, { type: 'activeInvite', ttl: 0 },
     { type: 'activeInvite', ttl: 90001 }, { type: 'activeInvite', ttl: 1.5 },
+    { type: 'previewPulse', nonce: -1 }, { type: 'preview', session: 'old' },
+    { type: 'previewSignal', session: scene, description: { type: 'offer', sdp: sdp + 'm=audio 9 RTP\r\n' } },
+    { type: 'previewPulse', nonce: -1 }, { type: 'preview', session: 'old' },
+    { type: 'previewSignal', session: scene, description: { type: 'offer', sdp: sdp + 'm=audio 9 RTP\r\n' } },
     { type: 'signal', session: scene, description: { type: 'answer', sdp: sdp + 'm=video 9 RTP\r\n' } }]) {
     expect(all.some(role => validNotice(role, message))).toBe(false)
   }

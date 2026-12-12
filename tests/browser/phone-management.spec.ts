@@ -209,6 +209,8 @@ if (extended) {
     await page.goto('/')
     await btn(page, 'Мимика').click()
     await btn(page, 'Телефон').click()
+    // Не тратим таймаут на истечение кода, если тестовый HTTPS не запустился.
+    await expect(btn(page, 'Подключить по QR')).toBeVisible({ timeout: 10000 })
     const start = performance.now()
     const url = await invitation(page)
     await page.reload()
@@ -221,6 +223,6 @@ if (extended) {
     await expect(phone.getByRole('alert')).toContainText('недействителен')
     await expect(page.locator('.pairing')).toContainText('Время вышло')
     await pair(page, phone)
-    await expect(page.locator('.pairing')).toContainText('Телефон подтверждён')
+    await expect(page.locator('.pairing')).toContainText('В студии', { timeout: 16000 })
   })
 }

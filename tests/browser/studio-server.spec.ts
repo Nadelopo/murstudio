@@ -19,10 +19,14 @@ test('по сети доступна только мобильная сборк�
   expect(output.status()).toBe(200)
   expect(output.headers()['permissions-policy']).toContain('camera=(), microphone=()')
 
+  let hasChoice = false
   for (const name of readdirSync('dist-phone/assets').filter(path => path.endsWith('.js'))) {
     const script = readFileSync('dist-phone/assets/' + name, 'utf8')
+    hasChoice ||= script.includes('Только мимика')
     expect(script.includes('/_mur/') || script.includes('/_engine') || script.includes('Создать сцену'), name).toBe(false)
+    expect(script.includes('Показать глаза и рот в эфире'), name).toBe(false)
   }
+  expect(hasChoice).toBe(true)
   for (const path of ['/', '/obs', '/_engine', '/_mur/panel', '/_mur/view', '/_mur/command', '/_mur/phone', '/_mur/character',
     '/@vite/client', '/phone.html', '/signal', '/phone?invalid']) {
     const result = await request.get(phone + path, options)

@@ -23,7 +23,7 @@ async function boot() {
   await import('./common.css')
   if (location.pathname === '/phone') {
     document.title = 'Мурстудия · Мимика'
-    const { default: Phone } = await import('./Phone.vue')
+    const { default: Phone } = await import('./AdminPhone.vue')
     createApp(Phone, { fragment }).mount(host)
   } else {
     const { default: Admin } = await import('./Admin.vue')

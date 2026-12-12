@@ -1,9 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { loadArt } from './art'
-import { btn, connectOutput, expect, pair, test } from './connected'
+import { btn, calibrate, connectOutput, enable, expect, pair, test } from './connected'
 import { inspectCamera, show } from './synthetic-camera'
-import { enable } from '../web/media'
 
 type MotionWindow = typeof window & {
   movement: {
@@ -71,11 +70,10 @@ test('подмигивание с камеры телефона без пане�
   await expect(editor).toHaveCount(0)
   const ears = obs.locator('[data-layer=ears]')
   await expect(ears).toBeVisible()
-  await page.close()
-
   await enable(phone)
-  await btn(phone, 'Калибровать').click()
+  await calibrate(page)
   await expect(phone.getByText('Откалибровано', { exact: true })).toBeVisible()
+  await page.close()
   const probe = await inspectCamera(phone)
   expect(probe.requests).toHaveLength(1)
   expect(probe.requests[0].audio).toBe(false)
@@ -116,7 +114,7 @@ test('подмигивание с камеры телефона без пане�
   await expect(left).toHaveAttribute('visibility', 'hidden')
   await show(phone, 4)
   await obs.waitForFunction(() => (window as MotionWindow).movement.turns === 2, null, { timeout: 5000 })
-  await btn(phone, 'Скрыть лицо').click()
+  await btn(phone, 'Выключить камеру').click()
   await expect(left).toHaveAttribute('visibility', 'hidden')
   await expect.poll(() => ears.getAttribute('transform')).toBeNull()
   expect((await inspectCamera(phone)).state).toBe('ended')

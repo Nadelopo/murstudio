@@ -27,8 +27,12 @@ function isRequest(input: unknown): input is Request {
     case 'rotate':
     case 'delete':
     case 'stop':
+    case 'previewEnable':
+    case 'previewRetry':
     case 'retry':
       return count === 1
+    case 'previewPulse':
+      return count === 2 && Number.isSafeInteger(obj.nonce) && Number(obj.nonce) > 0
     case 'decide':
       return peer && valid(obj.id, idPattern) && typeof obj.accept === 'boolean' &&
         (count === 4 || (count === 5 && obj.role === 'phone' && obj.accept && obj.mode === 'cutout'))
@@ -41,6 +45,7 @@ function isRequest(input: unknown): input is Request {
     case 'status':
       return session && typeof obj.connected === 'boolean' &&
         (count === 3 || (count === 4 && obj.connected && isCameraStatus(obj.camera)))
+    case 'previewSignal':
     case 'signal':
       return count === 3 && session && isDescription(obj.description)
     default:

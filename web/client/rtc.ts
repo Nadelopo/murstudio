@@ -23,6 +23,7 @@ export function createRtc(role: Peer, events: Events) {
   let closed = false
   let active = false
   let sent = false
+  let disconnected: number | undefined
   const timeout = window.setTimeout(() => fail(noRoute), 12500)
 
   function fail(message: string) {
@@ -82,7 +83,7 @@ export function createRtc(role: Peer, events: Events) {
   }
 
   function attach(data: RTCDataChannel) {
-    if (role === 'viewer' && data.label === webpLabel && active) {
+    if (role === 'viewer' && events.binary && data.label === webpLabel && active) {
       attachBinary(data)
       return
     }
@@ -111,12 +112,21 @@ export function createRtc(role: Peer, events: Events) {
   }
 
   rtc.onicegatheringstatechange = publish
-  rtc.onconnectionstatechange = () => {
-    if (['failed', 'closed', 'disconnected'].includes(rtc.connectionState)) fail(noRoute)
+  function checkRoute() {
+    if (closed) return
+    const states = [rtc.connectionState, rtc.iceConnectionState]
+    if (states.includes('failed') || states.includes('closed')) return fail(noRoute)
+    if (states.includes('disconnected')) {
+      // Кратковременная смена маршрута не закрывает канал. Просроченные
+      // движения по-прежнему отбрасываются приёмником через 300 мс.
+      disconnected ??= window.setTimeout(() => fail(noRoute), 2500)
+    } else {
+      clearTimeout(disconnected)
+      disconnected = undefined
+    }
   }
-  rtc.oniceconnectionstatechange = () => {
-    if (['failed', 'closed', 'disconnected'].includes(rtc.iceConnectionState)) fail(noRoute)
-  }
+  rtc.onconnectionstatechange = checkRoute
+  rtc.oniceconnectionstatechange = checkRoute
   rtc.ontrack = () => fail(noSupport)
   if (role === 'phone') {
     attach(rtc.createDataChannel(label))
@@ -128,6 +138,7 @@ export function createRtc(role: Peer, events: Events) {
   function close() {
     if (closed) return
     closed = true
+    clearTimeout(disconnected)
     active = false
     clearTimeout(timeout)
     binary?.close()

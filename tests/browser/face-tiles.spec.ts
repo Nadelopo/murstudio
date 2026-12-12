@@ -1,13 +1,15 @@
 import type { Page } from '@playwright/test'
-import { btn, connectOutput, expect, pair, test } from './connected'
+import { btn, calibrate, connectOutput, enable, expect, pair, test } from './connected'
 import { canvasPixels, inspectCamera, show } from './synthetic-camera'
 import { markTracker } from './marks'
 import { loadArt, value } from './art'
-import { enable, repeat } from '../web/media'
+import { repeat } from '../web/media'
 
 type Wire = typeof window & {
   audit: {
     count: number
+    sessions: Set<string>
+    cutoff: number
     poses: number
     streak: number
     invalid: number
@@ -18,12 +20,13 @@ type Wire = typeof window & {
   }
 }
 
-const allow = 'Показать глаза и рот в эфире'
 const inserts = (obs: Page) => obs.locator('#inserts')
 
-async function connect(page: Page, phone: Page, obs: Page, cutout = true) {
+async function connect(page: Page, phone: Page, obs?: Page, cutout = true) {
   await phone.addInitScript(() => {
-    const audit: Wire['audit'] = { count: 0, poses: 0, streak: 0, invalid: 0, bytes: 0, peers: [], hold: false }
+    const audit: Wire['audit'] = {
+      count: 0, poses: 0, streak: 0, invalid: 0, bytes: 0, peers: [], hold: false, sessions: new Set(), cutoff: 0,
+    }
     Object.assign(window, { audit })
     window.RTCPeerConnection = class extends window.RTCPeerConnection {
       constructor(config?: RTCConfiguration) {
@@ -31,7 +34,7 @@ async function connect(page: Page, phone: Page, obs: Page, cutout = true) {
         audit.peers.push(this)
       }
     }
-    const stamps = new Map<number, string>()
+    const stamps = new Map<string, string>()
     RTCDataChannel.prototype.send = new Proxy(RTCDataChannel.prototype.send, {
       apply(send, channel: RTCDataChannel, args) {
         const [packet] = args
@@ -43,8 +46,8 @@ async function connect(page: Page, phone: Page, obs: Page, cutout = true) {
           if (value.kind === 'pose') {
             audit.poses++
             audit.streak++
-            stamps.set(value.seq, [value.session, value.generation, value.capturedAt].join('/'))
-            stamps.delete(value.seq - 24)
+            stamps.set(value.session + value.seq, [value.session, value.generation, value.capturedAt].join('/'))
+            stamps.delete(value.session + (value.seq - 24))
             if (Object.keys(value.pose).length !== 8 || packet.length > 1024) {
               audit.invalid++
             }
@@ -55,11 +58,13 @@ async function connect(page: Page, phone: Page, obs: Page, cutout = true) {
           const key = [session, data.getFloat64(24, true), data.getFloat64(40, true)].join('/')
           if (channel.label !== 'mur-webp-v1' || channel.ordered || channel.maxRetransmits !== 0 ||
               packet.byteLength > 48 * 1024 || data.getUint16(0) !== 0x4631 ||
-              stamps.get(data.getFloat64(32, true)) !== key || performance.now() - data.getFloat64(40, true) >= 300) {
+              stamps.get(session + data.getFloat64(32, true)) !== key ||
+              data.getFloat64(40, true) < audit.cutoff || performance.now() - data.getFloat64(40, true) >= 300) {
             audit.invalid++
           }
           if (audit.hold) return
 
+          audit.sessions.add(session)
           audit.count++
           audit.bytes += packet.byteLength
           audit.sample = packet
@@ -72,86 +77,196 @@ async function connect(page: Page, phone: Page, obs: Page, cutout = true) {
   })
   await page.goto('/')
   await btn(page, cutout ? 'Живое лицо' : 'Мимика').click()
-  await connectOutput(page, obs)
+  if (obs) await connectOutput(page, obs)
   await btn(page, 'Телефон').click()
   await pair(page, phone)
-  await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 16000 })
+  await expect(phone.getByRole('status')).toHaveText(obs ? 'Подключено' : 'В студии', { timeout: 16000 })
 }
 
 function counts(phone: Page) {
   return phone.evaluate(() => {
-    const { peers, count, poses, streak, bytes, invalid } = (window as Wire).audit
-    return { count, poses, streak, bytes, invalid, tracks: peers.flatMap(pc => pc.getSenders()).length }
+    const { peers, count, poses, streak, bytes, invalid, sessions } = (window as Wire).audit
+    return {
+      count, poses, streak, bytes, invalid, tracks: peers.flatMap(pc => pc.getSenders()).length,
+      sessions: sessions.size, peers: peers.length,
+    }
   })
 }
 
-async function share(phone: Page, obs: Page) {
-  const before = await counts(phone)
-  await btn(phone, allow).click({ timeout: 8500 })
-  await expect(phone.getByText('Глаза и рот в эфире')).toBeVisible()
-  await expect.poll(async () => (await counts(phone)).count).toBeGreaterThan(before.count)
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'visible')
-  await expect(phone.getByText('Глаза и рот в эфире')).toBeVisible()
+async function visible(...outputs: Page[]) {
+  for (const output of outputs) {
+    await expect(inserts(output)).toHaveAttribute('visibility', 'visible', { timeout: 12000 })
+    await expect.poll(async () => (await canvasPixels(output)).opaque).toBeGreaterThan(0)
+  }
 }
 
-async function cleared(phone: Page, obs: Page) {
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
+async function hidden(...outputs: Page[]) {
+  for (const output of outputs) {
+    await expect(inserts(output)).toHaveAttribute('visibility', 'hidden')
+    await expect.poll(async () => (await canvasPixels(output)).opaque).toBe(0)
+  }
+}
+
+async function numeric(phone: Page, ...outputs: Page[]) {
+  await hidden(...outputs)
   const after = await counts(phone)
-  await expect(btn(phone, allow)).toBeVisible()
-  expect((await canvasPixels(obs)).opaque).toBe(0)
-  // После поворота события экрана и первый кадр приходят в разном порядке.
-  // Проверяем четыре новые позы подряд без сброса и без отправки вырезов.
+  // Свежие позы приходят и после отключения вырезов. На двух каналах
+  // восемь поз требуют не менее четырёх новых кадров с камеры.
   await expect.poll(async () => {
     const { streak, poses } = await counts(phone)
     return Math.min(streak, poses - after.poses)
-  }).toBeGreaterThan(3)
+  }).toBeGreaterThanOrEqual(8)
   expect((await counts(phone)).count).toBe(after.count)
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
+  await hidden(...outputs)
 }
 
 test.beforeEach(() => test.setTimeout(80000))
 
-test('вырезы только после согласия, одна камера и одна пара при смене режимов, скрытие и стоп', async ({ page, phone, obs }) => {
+test('показ в студии до OBS, настройка с ПК и подключение вывода без второго запуска камеры', async ({
+  page, phone, obs,
+}) => {
+  await connect(page, phone)
+  await expect(page.locator('.pairing')).toContainText('В студии')
+  await expect(btn(phone, 'Подмигнуть')).toBeEnabled()
+  await expect(btn(page, 'Калибровать')).toBeDisabled()
+  await hidden(page)
+  expect((await inspectCamera(phone)).requests).toHaveLength(0)
+  await enable(phone)
+  await visible(page)
+  expect(await counts(phone)).toMatchObject({ sessions: 1, peers: 1, tracks: 0, invalid: 0 })
+  await expect(btn(phone, 'Калибровать')).toHaveCount(0)
+  await expect(btn(phone, 'Зеркало')).toHaveCount(0)
+  await expect(phone.locator('select, input[type=range], .strip')).toHaveCount(0)
+  await calibrate(page)
+  await page.screenshot({ path: test.info().outputPath('studio-before-obs.png'), animations: 'disabled' })
+  for (const [width, height] of [[1366, 768], [1024, 768], [390, 844], [1440, 900]]) {
+    await page.setViewportSize({ width, height })
+    const panel = page.getByRole('complementary', { name: 'Управление' })
+    await expect.poll(() => panel.evaluate(node =>
+      Math.max(node.scrollWidth - node.clientWidth, document.documentElement.scrollWidth - innerWidth),
+    )).toBeLessThan(2)
+    await expect(btn(page, 'Калибровать')).toBeEnabled()
+    await expect(page.getByRole('slider', { name: 'Размер глаз' })).toBeVisible()
+    if (width >= 1366) {
+      await expect(page.getByRole('slider', { name: 'Смещение глаз по вертикали' })).toBeInViewport()
+    }
+    if (width !== 1440) {
+      await page.screenshot({ path: test.info().outputPath('studio-remote-' + width + '.png'), fullPage: true })
+    }
+  }
+  await connectOutput(page, obs)
+  await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 16000 })
+  await visible(page, obs)
+  expect(await counts(phone)).toMatchObject({ sessions: 2, peers: 2, tracks: 0, invalid: 0 })
+  const slider = (name: string) => page.getByRole('slider', { name, exact: true })
+  const smoothing = slider('Сглаживание')
+  const size = slider('Размер глаз')
+  const offset = slider('Смещение глаз по горизонтали')
+  await smoothing.press('End')
+  await size.press('Home')
+  await offset.press('End')
+  await expect(smoothing).toHaveValue('100')
+  await expect(size).toHaveValue('70')
+  await expect(offset).toHaveValue('30')
+  // При сдвиге вправо на 30 точек и размере 70 % у левого края
+  // исходной маски должен исчезнуть непрозрачный пиксель.
+  const alpha = (output: Page) => output.locator('#inserts canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const ctx = canvas.getContext('2d')!
+    const pixel = (x: number) => ctx.getImageData((x - 278) * 2, (491 - 330) * 2, 1, 1).data[3]
+    return [pixel(427), pixel(497)]
+  })
+  for (const output of [page, obs]) {
+    await expect.poll(() => alpha(output)).toEqual([0, 255])
+  }
+  await btn(page, 'Сбросить настройки').click()
+  await expect(size).toHaveValue('100')
+  await expect(offset).toHaveValue('0')
+  await expect(smoothing).toHaveValue('35')
+  for (const output of [page, obs]) await expect.poll(() => alpha(output)).toEqual([255, 255])
+  // Вкладка подготовки камеры ПК не меняет текущий источник и не
+  // должна оставлять вырезы в OBS после выбора режима «Мимика».
+  await btn(page, 'Компьютер').click()
+  await btn(page, 'Мимика').click()
+  await numeric(phone, page, obs)
+  await expect(btn(page, 'Компьютер')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('main')).toHaveAttribute('data-mode', 'avatar')
+  await btn(page, 'Живое лицо').click()
+  await visible(page, obs)
+  await expect(btn(page, 'Компьютер')).toHaveAttribute('aria-pressed', 'true')
+  await btn(page, 'Телефон').click()
+  await obs.close()
+  await expect(phone.getByRole('status')).toHaveText('В студии', { timeout: 16000 })
+  await visible(page)
+  expect((await inspectCamera(phone)).requests).toHaveLength(1)
+  expect((await inspectCamera(phone)).workers).toBe(1)
+  await btn(phone, 'Стоп').click()
+  await hidden(page)
+})
+
+test('только мимика запрещает вырезы до нового разрешения, выключение отзывает доступ на обеих сторонах', async ({
+  page, phone, obs,
+}) => {
+  await connect(page, phone, obs, false)
+  await enable(phone, 'Только мимика')
+  await expect(phone.getByText('Передача только мимики', { exact: true })).toBeVisible()
+  await show(phone, 2)
+  await btn(page, 'Живое лицо').click()
+  await numeric(phone, page, obs)
+  await expect(phone.getByText('Передача только мимики', { exact: true })).toBeVisible()
+  for (const output of [page, obs]) {
+    await expect(output.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
+  }
+  expect(await counts(phone)).toMatchObject({ count: 0, tracks: 0, invalid: 0 })
+  expect((await inspectCamera(phone)).returnedImages).toBe(0)
+  await btn(phone, 'Выключить камеру').click()
+  await expect.poll(async () => (await inspectCamera(phone)).state).toBe('ended')
+  await enable(phone)
+  await visible(page, obs)
+  await btn(phone, 'Выключить камеру').click()
+  await hidden(page, obs)
+  await expect(btn(page, 'Калибровать')).toBeDisabled()
+  await btn(page, 'Мимика').click()
+  await btn(page, 'Живое лицо').click()
+  await expect(btn(phone, 'Включить камеру')).toBeEnabled()
+  const after = await counts(phone)
+  await enable(phone, 'Только мимика')
+  await numeric(phone, page, obs)
+  expect((await counts(phone)).count).toBe(after.count)
+  expect((await inspectCamera(phone)).requests).toHaveLength(3)
+})
+
+test('ПК переключает живое лицо и мимику на обоих выходах, без повторного запуска камеры', async ({
+  page, phone, obs,
+}) => {
   await connect(page, phone, obs, false)
   await enable(phone)
   await show(phone, 2)
   await expect(obs.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
-  expect(await counts(phone)).toMatchObject({ count: 0, tracks: 0, invalid: 0 })
+  await numeric(phone, page, obs)
+  expect((await counts(phone)).count).toBe(0)
   expect((await inspectCamera(phone)).returnedImages).toBe(0)
   await btn(page, 'Живое лицо').click()
-  await expect(btn(phone, allow)).toBeEnabled()
-  await cleared(phone, obs)
-  expect((await counts(phone)).count).toBe(0)
-  await phone.screenshot({ path: test.info().outputPath('phone-fitting.png'), fullPage: true })
-  await share(phone, obs)
-  await expect(page.locator('.pairing')).toContainText('Глаза и рот в эфире')
+  await visible(page, obs)
   await page.screenshot({ path: test.info().outputPath('studio-cutout.png'), animations: 'disabled' })
   await phone.screenshot({ path: test.info().outputPath('phone-cutout.png'), fullPage: true })
   await obs.screenshot({ path: test.info().outputPath('obs-cutout.png'), omitBackground: true })
   await btn(page, 'Компьютер').click()
-  await btn(page, 'Мимика').click()
-  await expect(page.locator('.performance')).toContainText('Глаза и рот с телефона в эфире')
-  await btn(page, 'Телефон').click()
   await expect(page.locator('main')).toHaveAttribute('data-mode', 'cutout')
-  await btn(phone, 'Скрыть лицо').click()
-  await cleared(phone, obs)
+  await visible(page, obs)
+  await btn(page, 'Мимика').click()
+  await numeric(phone, page, obs)
+  await btn(page, 'Телефон').click()
+  await expect(page.locator('main')).toHaveAttribute('data-mode', 'avatar')
+  await numeric(phone, page, obs)
   await expect(obs.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
   expect((await inspectCamera(phone)).state).toBe('live')
-  await share(phone, obs)
-  await btn(page, 'Мимика').click()
-  await expect(btn(phone, allow)).toHaveCount(0)
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
-  const before = await counts(phone)
-  await expect.poll(async () => (await counts(phone)).poses).toBeGreaterThan(before.poses + 4)
-  expect((await counts(phone)).count).toBe(before.count)
   await btn(page, 'Живое лицо').click()
-  await cleared(phone, obs)
-  await share(phone, obs)
+  await visible(page, obs)
   expect((await inspectCamera(phone)).workers).toBe(1)
-  expect(await phone.evaluate(() => (window as Wire).audit.peers.length)).toBe(1)
-  expect(await counts(phone)).toMatchObject({ invalid: 0, tracks: 0 })
+  expect((await inspectCamera(phone)).requests).toHaveLength(1)
+  expect(await counts(phone)).toMatchObject({ invalid: 0, tracks: 0, peers: 2, sessions: 2 })
   await btn(phone, 'Стоп').click()
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
+  await hidden(page, obs)
   expect((await inspectCamera(phone)).state).toBe('ended')
 })
 
@@ -164,10 +279,15 @@ test('глаза меняются местами, фон и метки вне м
   await enable(phone)
   for (const mirror of [true, false]) {
     if (!mirror) {
-      await btn(phone, 'Зеркало').click()
-      await cleared(phone, obs)
+      await page.getByRole('checkbox', { name: 'Зеркально' }).uncheck()
     }
-    await share(phone, obs)
+    await visible(page, obs)
+    for (const output of [page, obs]) {
+      await expect.poll(() => output.locator('#inserts canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const [red, , blue] = canvas.getContext('2d')!.getImageData((467 - 278) * 2, (491 - 330) * 2, 1, 1).data
+        return red > 200 ? 'red' : blue > 200 ? 'blue' : ''
+      })).toBe(mirror ? 'blue' : 'red')
+    }
     const details = await phone.evaluate(async () => {
       const data = (window as Wire).audit.sample!
       const tile = await createImageBitmap(new Blob([data.slice(48)], { type: 'image/webp' }))
@@ -206,14 +326,15 @@ test('глаза меняются местами, фон и метки вне м
     expect(pixels.unmasked + pixels.sourceBackground).toBe(0)
     expect(pixels.feather).toBeGreaterThan(5000)
   }
-  await btn(phone, 'Скрыть лицо').click()
-  await cleared(phone, obs)
+  await btn(page, 'Мимика').click()
+  await numeric(phone, page, obs)
   const editor = await loadArt(page)
   await value(editor, 'Положение X, %', 39)
   await editor.getByRole('button', { name: 'Симметрия глаз' }).click()
   await editor.getByRole('button', { name: 'Применить' }).click()
   await expect(obs.locator('#cat')).toHaveAttribute('data-character', 'custom')
-  await share(phone, obs)
+  await btn(page, 'Живое лицо').click()
+  await visible(page, obs)
   const centers = await obs.locator('#inserts canvas').evaluate((canvas: HTMLCanvasElement) => {
     const ctx = canvas.getContext('2d')!
     const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
@@ -231,67 +352,72 @@ test('глаза меняются местами, фон и метки вне м
   expect(await counts(phone)).toMatchObject({ invalid: 0, tracks: 0 })
 })
 
-test('поворот, потеря лица, повтор кадров, блокировка, обновление OBS и отзыв отменяют согласие', async ({
+test('поворот, потеря лица, повтор кадров и обновление OBS не требуют нового запуска, скрытие требует', async ({
   page, phone, obs,
 }) => {
   await connect(page, phone, obs)
   await enable(phone)
-  await share(phone, obs)
+  await visible(page, obs)
+  await calibrate(page)
   await phone.setViewportSize({ width: 844, height: 390 })
   await phone.evaluate(() => window.dispatchEvent(new Event('orientationchange')))
-  await cleared(phone, obs)
+  await expect(page.locator('.calibration')).toContainText('Смотрите прямо')
+  await visible(page, obs)
   await phone.screenshot({ path: test.info().outputPath('phone-landscape.png'), fullPage: true })
   await phone.setViewportSize({ width: 320, height: 568 })
   expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
   await phone.screenshot({ path: test.info().outputPath('phone-small.png'), fullPage: true })
-  await cleared(phone, obs)
-  await expect(phone.getByText('Лицо в кадре', { exact: true })).toBeVisible()
-  await share(phone, obs)
   await show(phone, -1)
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
   await expect(phone.getByText('Лицо не видно')).toBeVisible()
+  await expect(btn(page, 'Калибровать')).toBeDisabled()
+  await hidden(page, obs)
+  const after = await counts(phone)
+  const lost = (await inspectCamera(phone)).processed
+  await expect.poll(async () => (await inspectCamera(phone)).processed).toBeGreaterThan(lost + 3)
+  expect((await counts(phone)).count).toBe(after.count)
   await show(phone, 5)
-  await cleared(phone, obs)
-  await share(phone, obs)
+  await visible(page, obs)
   await repeat(phone)
   await expect(phone.getByText('Кадр завис')).toBeVisible()
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
+  await expect(btn(page, 'Калибровать')).toBeDisabled()
+  await hidden(page, obs)
   await repeat(phone, false)
-  await cleared(phone, obs)
-  await share(phone, obs)
+  await visible(page, obs)
   await obs.reload()
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
   await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 15000 })
-  await cleared(phone, obs)
-  await share(phone, obs)
+  await visible(page, obs)
+  expect((await inspectCamera(phone)).requests).toHaveLength(1)
   await phone.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
     document.dispatchEvent(new Event('visibilitychange'))
   })
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
-  expect((await inspectCamera(phone)).state).toBe('ended')
+  await hidden(page, obs)
+  await expect.poll(async () => (await inspectCamera(phone)).state).toBe('ended')
   await phone.evaluate(() => {
     Reflect.deleteProperty(document, 'visibilityState')
     document.dispatchEvent(new Event('visibilitychange'))
   })
+  await expect(btn(phone, 'Включить камеру')).toBeEnabled()
+  await hidden(page, obs)
+  expect((await inspectCamera(phone)).requests).toHaveLength(1)
   await enable(phone)
-  await cleared(phone, obs)
-  await share(phone, obs)
+  await visible(page, obs)
   await btn(page, 'Вывод в OBS').click()
   await btn(page, 'Отозвать ссылку').click()
   await btn(page, 'Отозвать').click()
   await expect(obs.locator('#cat')).toBeHidden()
-  await expect.poll(async () => (await inspectCamera(phone)).state).toBe('ended')
   expect((await canvasPixels(obs)).opaque).toBe(0)
+  await expect.poll(async () => (await inspectCamera(phone)).state).toBe('ended')
 })
 
-test('занятый канал вырезов показывает причину и не сохраняет нажатие до освобождения', async ({
+test('занятый канал вырезов пропускает кадры и восстанавливает только актуальный показ', async ({
   page, phone, obs,
 }) => {
   await connect(page, phone, obs)
   await enable(phone)
-  await cleared(phone, obs)
+  await visible(page, obs)
   await phone.evaluate(() => {
+    (window as Wire).audit.cutoff = performance.now()
     const api = RTCDataChannel.prototype
     const original = Object.getOwnPropertyDescriptor(api, 'bufferedAmount')!
     Object.defineProperty(api, 'bufferedAmount', {
@@ -302,22 +428,18 @@ test('занятый канал вырезов показывает причин
     })
     window.addEventListener('drain-queue', () => Object.defineProperty(api, 'bufferedAmount', original), { once: true })
   })
-  await btn(phone, allow).click()
-  const notice = phone.getByText('Канал занят. Повторите показ.')
-  await expect(notice).toBeVisible()
-  await phone.screenshot({ path: test.info().outputPath('phone-busy.png'), fullPage: true })
+  await numeric(phone, page, obs)
   await phone.evaluate(() => window.dispatchEvent(new Event('drain-queue')))
-  await cleared(phone, obs)
-  expect((await counts(phone)).count).toBe(0)
-  await share(phone, obs)
-  await expect(notice).toHaveCount(0)
+  await visible(page, obs)
+  expect((await counts(phone)).invalid).toBe(0)
   await btn(phone, 'Стоп').click()
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
+  await hidden(page, obs)
 })
 
-for (const side of ['phone', 'obs']) {
-  test('если WebP недоступен на стороне ' + side + ', мимика работает и вырезов нет', async ({ page, phone, obs }) => {
-    await (side === 'phone' ? phone : obs).addInitScript(() => {
+for (const side of ['phone', 'obs', 'studio']) {
+  test('мимика при недоступности WebP на стороне ' + side + ', исправный канал независим', async ({ page, phone, obs }) => {
+    const blocked = side === 'phone' ? phone : side === 'obs' ? obs : page
+    await blocked.addInitScript(() => {
       const original = HTMLCanvasElement.prototype.toBlob
       HTMLCanvasElement.prototype.toBlob = function (callback) {
         original.call(this, callback, 'image/png')
@@ -325,12 +447,18 @@ for (const side of ['phone', 'obs']) {
     })
     await connect(page, phone, obs)
     await enable(phone)
-    await expect(phone.getByRole('alert')).toContainText('Работает рисованная мимика')
-    await expect(page.locator('.pairing')).toContainText('Вырезы недоступны')
     await show(phone, 2)
-    await expect(obs.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
-    await expect(btn(phone, allow)).toHaveCount(0)
-    expect(await counts(phone)).toMatchObject({ count: 0, invalid: 0, tracks: 0 })
+    if (side === 'phone') {
+      await numeric(phone, page, obs)
+      expect(await counts(phone)).toMatchObject({ count: 0, invalid: 0, tracks: 0 })
+    } else {
+      await visible(side === 'obs' ? page : obs)
+      await hidden(blocked)
+      expect(await counts(phone)).toMatchObject({ sessions: 1, invalid: 0, tracks: 0 })
+    }
+    for (const output of side === 'phone' ? [page, obs] : [blocked]) {
+      await expect(output.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
+    }
   })
 }
 
@@ -344,7 +472,7 @@ test('вырезу не продлевают жизнь свежие позы, �
   await connect(page, phone, obs)
   await enable(phone)
   await show(phone, 2)
-  await share(phone, obs)
+  await visible(page, obs)
   await obs.evaluate(() => {
     const mask = document.querySelector('#inserts')!
     const now = performance.now()
@@ -352,7 +480,7 @@ test('вырезу не продлевают жизнь свежие позы, �
     new MutationObserver(() => {
       if (mask.getAttribute('visibility') === 'hidden') {
         root.expired = String(performance.now() - now)
-      } else {
+      } else if (root.expired) {
         root.ghost = 'yes'
       }
     }).observe(mask, { attributeFilter: ['visibility'] })
@@ -379,41 +507,40 @@ test('вырезу не продлевают жизнь свежие позы, �
   })
   await phone.evaluate(() => { (window as Wire).audit.hold = false })
   await expect(obs.locator('body')).toHaveAttribute('data-decoding', 'yes')
-  await btn(phone, 'Скрыть лицо').click()
-  await expect(page.locator('.pairing')).toContainText('В эфире только мимика')
+  await btn(page, 'Мимика').click()
+  await numeric(phone, page, obs)
   await obs.evaluate(() => window.dispatchEvent(new Event('release-webp')))
-  await cleared(phone, obs)
+  await numeric(phone, page, obs)
   expect(await obs.evaluate(() => document.body.dataset.ghost)).toBeUndefined()
 })
 
-test('на выходе кодировщика новое согласие не разрешает старый кадр', async ({ page, phone, obs }) => {
+test('запоздалый кадр кодировщика не проходит после отзыва и повторного разрешения', async ({ page, phone, obs }) => {
   await connect(page, phone, obs)
   await enable(phone)
-  await expect(btn(phone, allow)).toBeEnabled()
+  await visible(page, obs)
   await phone.evaluate(() => {
     const original = HTMLCanvasElement.prototype.toBlob
     HTMLCanvasElement.prototype.toBlob = function (callback, type, quality) {
-      HTMLCanvasElement.prototype.toBlob = original
-      original.call(this, blob => {
-        document.body.dataset.encoding = 'yes'
-        window.addEventListener('release-webp', () => callback(blob), { once: true })
-      }, type, quality)
+      if (this.width === 480 && this.height === 112) {
+        HTMLCanvasElement.prototype.toBlob = original
+        original.call(this, blob => {
+          document.body.dataset.encoding = 'yes'
+          window.addEventListener('release-webp', () => callback(blob), { once: true })
+        }, type, quality)
+      } else {
+        original.call(this, callback, type, quality)
+      }
     }
   })
-  await btn(phone, allow).click()
   await expect(phone.locator('body')).toHaveAttribute('data-encoding', 'yes')
-  await btn(phone, 'Скрыть лицо').click()
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'hidden')
-  expect((await counts(phone)).count).toBe(0)
-  await share(phone, obs)
-  const before = await phone.evaluate(() => {
-    const audit = (window as Wire).audit
-    const seq = new DataView(audit.sample!).getFloat64(32, true)
-    window.dispatchEvent(new Event('release-webp'))
-    return seq
-  })
-  await expect.poll(async () => phone.evaluate(() =>
-    new DataView((window as Wire).audit.sample!).getFloat64(32, true))).toBeGreaterThan(before)
+  await btn(phone, 'Выключить камеру').click()
+  await hidden(page, obs)
+  await phone.evaluate(() => { (window as Wire).audit.cutoff = performance.now() })
+  await enable(phone)
+  await visible(page, obs)
+  const before = await counts(phone)
+  await phone.evaluate(() => window.dispatchEvent(new Event('release-webp')))
+  await expect.poll(async () => (await counts(phone)).count).toBeGreaterThan(before.count)
   expect((await counts(phone)).invalid).toBe(0)
   await btn(page, 'Отключить телефон').click()
   await btn(page, 'Отключить').click()
@@ -421,50 +548,33 @@ test('на выходе кодировщика новое согласие не 
   await expect.poll(async () => (await inspectCamera(phone)).state).toBe('ended')
 })
 
-test('редактор во время показа не включает вырезы после разрыва и не перезапускает камеру', async ({
+test('редактор при показе не перезапускает камеру и оба получателя видят своего персонажа', async ({
   page, phone, obs,
 }) => {
   await connect(page, phone, obs)
   await enable(phone)
-  await share(phone, obs)
-  await phone.evaluate(() => {
-    const target = document.querySelector('.tracking')!
-    const body = document.body
-    const history = new Set<string>()
-    const mark = () => {
-      history.add(target.textContent ?? '')
-      body.dataset.tracking = [...history].join('/')
-    }
-    new MutationObserver(mark).observe(target, { childList: true, subtree: true, characterData: true })
-    const send = RTCDataChannel.prototype.send
-    RTCDataChannel.prototype.send = new Proxy(send, {
-      apply(target, channel, args) {
-        if (typeof args[0] === 'string' && JSON.parse(args[0]).kind === 'lost') {
-          body.dataset.reset = 'yes'
-        }
-        return Reflect.apply(target, channel, args)
-      },
-    })
-    mark()
-  })
+  await visible(page, obs)
+  const before = await counts(phone)
   const editor = await loadArt(page)
   await editor.getByRole('button', { name: 'Применить' }).click()
-  await expect(obs.locator('#cat')).toHaveAttribute('data-character', 'custom')
-  const history = await phone.evaluate(() => ({
-    states: document.body.dataset.tracking,
-    reset: document.body.dataset.reset,
-    peers: (window as Wire).audit.peers.length,
-  }))
-  console.info('Камера при замене героя', history)
-  expect(history.peers).toBe(1)
-  expect((await inspectCamera(phone)).workers).toBe(1)
-  if (history.reset) {
-    expect(history.states).toMatch(/Кадр завис|Лицо не видно/)
-    await cleared(phone, obs)
-    await share(phone, obs)
+  await expect(editor).toHaveCount(0)
+  for (const output of [page, obs]) {
+    await expect(output.locator('#cat')).toHaveAttribute('data-character', 'custom')
   }
-  await expect(inserts(obs)).toHaveAttribute('visibility', 'visible')
+  await visible(page, obs)
+  await expect.poll(async () => (await counts(phone)).count).toBeGreaterThan(before.count)
+  expect(await counts(phone)).toMatchObject({ sessions: 2, peers: 2, tracks: 0, invalid: 0 })
+  expect((await inspectCamera(phone)).workers).toBe(1)
   await obs.screenshot({ path: test.info().outputPath('obs-phone-whale.png'), omitBackground: true })
+  await page.close()
+  await expect.poll(() => phone.evaluate(() => (window as Wire).audit.peers
+    .filter(peer => peer.connectionState === 'connected').length)).toBe(1)
+  const sent = (await counts(phone)).count
+  await expect.poll(async () => (await counts(phone)).count).toBeGreaterThan(sent + 4)
+  await visible(obs)
+  expect((await inspectCamera(phone)).requests).toHaveLength(1)
+  await btn(phone, 'Стоп').click()
+  await hidden(obs)
 })
 
 test('потеря только вырезов не запускает повторный прыжок при удержании жеста', async ({ page, phone, obs }) => {
@@ -482,7 +592,7 @@ test('потеря только вырезов не запускает повт�
   await btn(page, 'Применить реакции').click()
   await expect(modal).toHaveCount(0)
   await enable(phone)
-  await share(phone, obs)
+  await visible(page, obs)
   const hero = obs.locator('#reaction-hero')
   await hero.evaluate(node => {
     const group = node as SVGGElement

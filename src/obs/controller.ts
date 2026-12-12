@@ -210,11 +210,14 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
     return false
   }
 
-  async function start(code: string, token: string) {
+  async function start(code: string, token: string, requested?: 'demo') {
     if (access !== token || !events) {
       return false
     }
-    const { source, mode } = view.value
+    // Для перехода с телефона на демо не запускаем второй аниматор в
+    // предпросмотре. Готовые кадры начнут приходить после смены источника.
+    const source = requested ?? view.value.source
+    const mode = view.value.mode
     if (locked.value || transmitting.value || !available.value || source === 'stopped' || source === 'requesting') {
       return false
     }

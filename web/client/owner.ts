@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import type { CharacterId } from '../../src/core/characters'
 import type { Action, Notice, Overview, Peer, Problem, SourceState } from '../shared/protocol'
 import { link, ownerKeys, storeOwner, viewerTag } from './keys'
+import { useRemoteCamera, type StudioCamera } from './useRemoteCamera'
 import { connect, type Socket } from './socket'
 
 const errors: Record<Problem, string> = {
@@ -19,7 +20,8 @@ const errors: Record<Problem, string> = {
 
 export type Owner = ReturnType<typeof useOwner>
 
-export function useOwner(automatic = () => true, phoneAddress = () => location.origin, wantsCutout = () => false) {
+export function useOwner(automatic = () => true, phoneAddress = () => location.origin, wantsCutout = () => false,
+  studio?: StudioCamera) {
   let socket: Socket | undefined
   let timer: number | undefined
   let expires = 0
@@ -38,6 +40,7 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
   const seconds = ref(0)
   const connected = computed(() => !!state.value?.connected)
   const source = ref('')
+  const { preview, ...remote } = useRemoteCamera(active, command => socket?.send(command), studio)
   watch([scene, () => state.value?.linkTag], async ([keys, tag], _, onCleanup) => {
     source.value = ''
     if (!keys?.viewerKey || !tag) return
@@ -115,6 +118,7 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
   }
 
   function close() {
+    preview.reset()
     socket?.close()
     socket = undefined
     cancelTimer()
@@ -145,8 +149,14 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
     switch (message.type) {
       case 'access':
         access.value = message.token
+        if (studio) socket?.send({ type: 'previewEnable' })
+        break
+      case 'preview':
+      case 'previewSignal':
+        preview.notice(message)
         break
       case 'source':
+        if (message.source !== 'phone') preview.reset()
         active.value = message
         break
       case 'created':
@@ -215,11 +225,12 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
     }
     const saved = scene.value
     socket = connect(saved ? { type: 'owner', scene: saved.scene, key: saved.ownerKey }
-      : { type: 'create', character: character.value }, update, lost)
+      : { type: 'create', character: character.value }, update, lost, preview.confirmed)
   }
 
   function send(command: Action) {
     error.value = ''
+    if (command.type === 'delete' || (command.type === 'revoke' && command.role === 'phone')) preview.reset()
     if (command.type === 'delete') deleting = true
     // Потеря ответа после смены прав не должна вернуть в интерфейс старую ссылку.
     if (command.type === 'rotate' && scene.value) persist({ ...scene.value, viewerKey: null })
@@ -254,6 +265,6 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
     window.removeEventListener('pageshow', restore)
   })
 
-  return { scene, state, character, error, storageError, waiting, invitation, seconds, connected,
+  return { ...remote, scene, state, character, error, storageError, waiting, invitation, seconds, connected,
     status, source, open, close, send, choose, decide, retryStorage, access, active, expired, removed }
 }

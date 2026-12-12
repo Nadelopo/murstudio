@@ -198,6 +198,115 @@ describe.each([false, true])('Состояние камеры телефона, 
   })
 })
 
+describe('Отдельное превью телефона на ПК', () => {
+  const enable = { type: 'previewEnable' } as const
+  const pulse = { type: 'previewPulse', nonce: 1 } as const
+  const retry = { type: 'previewRetry' } as const
+  const offer = { type: 'offer', sdp: 'offer' } as const
+  const answer = { type: 'answer', sdp: 'answer' } as const
+
+  it('подтверждает телефон без OBS и при смене владельца завершает прежнее превью', () => {
+    const { owner, invite, confirm, server, control } = setup(undefined, true)
+    owner.act(enable)
+    const phone = new Socket(server).act(invite())
+    confirm('phone')
+    expect(phone.read('pair').session).toBeNull()
+    phone.act(pulse)
+    expect(phone.read('previewPulse')).toEqual(pulse)
+    expect(phone.inbox.some(m => m.type === 'preview')).toBe(false)
+    const session = phone.act(enable).read('preview').session!
+    expect(session).toMatch(idPattern)
+    expect(owner.read('preview').session).toBe(session)
+    phone.act({ type: 'previewSignal', session, description: offer })
+    expect(owner.read('previewSignal').description).toEqual(offer)
+    owner.act({ type: 'previewSignal', session, description: answer })
+    expect(phone.read('previewSignal').description).toEqual(answer)
+    const next = new Socket(server).act(control)
+    owner.rejected('replaced')
+    expect(phone.read('preview').session).toBeNull()
+    expect(next.inbox.some(m => m.type === 'preview')).toBe(false)
+    const replacement = next.act(enable).read('preview').session!
+    expect(replacement).not.toBe(session)
+    phone.act({ type: 'previewSignal', session, description: offer })
+    expect(next.inbox.some(m => m.type === 'previewSignal')).toBe(false)
+    next.act({ type: 'revoke', role: 'phone' })
+    phone.rejected('revoked')
+    expect(next.read('preview').session).toBeNull()
+  })
+
+  it('при смене OBS сначала отзывает доступ, затем обновляет превью и отклоняет старый SDP', () => {
+    const { owner, invite, confirm, server, viewer } = setup(undefined, true)
+    owner.act(enable)
+    const phone = new Socket(server).act(invite())
+    confirm('phone')
+    const session = phone.act(enable).read('preview').session!
+    const obs = new Socket(server).act(viewer)
+    confirm('viewer')
+    expect(phone.read('preview').session).toBe(session)
+    const offset = phone.inbox.length
+    owner.act({ type: 'rotate' })
+    obs.rejected('revoked')
+    const next = owner.read('preview').session!
+    expect(next).toMatch(idPattern)
+    expect(next).not.toBe(session)
+    expect(phone.inbox.slice(offset, offset + 2)).toEqual([
+      { type: 'withdrawn' }, { type: 'preview', session: next },
+    ])
+    phone.act({ type: 'previewSignal', session, description: offer })
+    expect(owner.inbox.some(m => m.type === 'previewSignal')).toBe(false)
+    phone.act({ type: 'previewSignal', session: next, description: offer })
+    expect(owner.read('previewSignal').session).toBe(next)
+  })
+
+  it('не прерывает OBS при перезапуске или пропаже pulse панели и наоборот', () => {
+    const { owner, paired, server, advance } = setup(undefined, true)
+    const { phone, obs, session } = paired()
+    phone.act(enable).act(retry)
+    expect(owner.inbox.some(m => m.type === 'preview')).toBe(false)
+    const first = owner.act(enable).read('preview').session!
+    expect(first).not.toBe(session)
+    expect(phone.act(enable).read('preview').session).toBe(first)
+    const second = phone.act(retry).read('preview').session!
+    expect(second).not.toBe(first)
+    expect(obs.inbox.some(m => m.type === 'preview')).toBe(false)
+    advance(leaseMs - 1)
+    phone.act(pulse)
+    expect(phone.read('preview').session).toBe(second)
+    advance(1)
+    server.tick()
+    expect(owner.read('preview').session).toBeNull()
+    expect(phone.read('preview').session).toBeNull()
+    expect(phone.read('pair').session).toBe(session)
+    const fresh = owner.act(pulse).read('preview').session!
+    expect(fresh).toMatch(idPattern)
+    expect(fresh).not.toBe(second)
+    obs.close()
+    expect(phone.read('preview').session).toBe(fresh)
+    phone.close()
+    expect(owner.read('preview').session).toBeNull()
+  })
+
+  it('не пускает неподтверждённое устройство или OBS и проверяет направление SDP', () => {
+    const { server, owner, paired, invite } = setup(undefined, true)
+    new Socket(server).act(invite()).act(enable).rejected('denied')
+    const { phone, obs } = paired()
+    obs.act(pulse).rejected('denied')
+    owner.act(enable)
+    const session = phone.act(enable).read('preview').session!
+    phone.act({ type: 'previewSignal', session, description: answer }).rejected('invalid')
+    expect(owner.read('preview').session).toBeNull()
+  })
+
+  it('не меняет протокол отдельного сайта', () => {
+    const { owner, paired } = setup()
+    const { phone } = paired()
+    const before = [owner.inbox.length, phone.inbox.length]
+    owner.act(enable).act(pulse)
+    phone.act(enable).act(retry)
+    expect([owner.inbox.length, phone.inbox.length]).toEqual(before)
+  })
+})
+
 describe('Права на сцену', () => {
   it('выдаёт раздельные ключи и не разрешает повторную авторизацию на том же сокете', () => {
     const { server, owner, control, viewer, invite } = setup()

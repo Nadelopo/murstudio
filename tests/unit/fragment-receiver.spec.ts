@@ -64,7 +64,7 @@ describe('Фрагменты лица в OBS', () => {
     receiver.pose(stamp(3), pose, 300)
     await Promise.resolve()
     expect(decode).toHaveBeenCalledWith(webp)
-    expect(draw).toHaveBeenCalledWith(pose, image)
+    expect(draw).toHaveBeenCalledWith(pose, image, 300, webp)
     expect(draw).toHaveBeenCalledBefore(vi.mocked(image.close))
     expect(image.close).toHaveBeenCalledOnce()
 
@@ -73,7 +73,7 @@ describe('Фрагменты лица в OBS', () => {
     receiver.receive(packet(stamp(1)))
     await Promise.resolve()
     expect(draw).toHaveBeenCalledTimes(2)
-    expect(draw).toHaveBeenLastCalledWith({ ...pose, jaw: 0 }, expect.anything())
+    expect(draw).toHaveBeenLastCalledWith({ ...pose, jaw: 0 }, expect.anything(), 300, webp)
   })
 
   it('отклоняет чужие сеанс, поколение, номер и время до обращения к декодеру', () => {
@@ -136,10 +136,10 @@ describe('Фрагменты лица в OBS', () => {
     pair(2)
     vi.advanceTimersByTime(33)
     const image = await first()
-    expect(draw).toHaveBeenCalledWith(pose, image)
+    expect(draw).toHaveBeenCalledWith(pose, image, 300, webp)
     vi.advanceTimersByTime(67)
     const next = await second()
-    expect(draw).toHaveBeenLastCalledWith(pose, next)
+    expect(draw).toHaveBeenLastCalledWith(pose, next, 367, webp)
   })
 
   it('сбрасывает очереди и текущую вставку сразу, после close больше ничего не принимает', async () => {
