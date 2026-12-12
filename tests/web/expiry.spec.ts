@@ -1,0 +1,20 @@
+import { btn, expect, invite, makeScene, test, visit } from './fixture'
+
+test('QR истекает через 90 секунд даже у заранее открытой страницы телефона', async ({ open }) => {
+  test.setTimeout(120000)
+  const panel = await open('panel')
+  const phone = await open('phone')
+  await makeScene(panel)
+  const start = performance.now()
+  const link = await invite(panel)
+  await visit(phone, link)
+  await expect(btn(phone, 'Подключиться')).toBeVisible()
+  expect(await phone.evaluate(() => window.networkTest.sockets.length)).toBe(0)
+  await expect(panel.locator('.qr')).toHaveCount(0, { timeout: 97000 })
+  expect(performance.now() - start).toBeGreaterThanOrEqual(89000)
+  await btn(phone, 'Подключиться').click()
+  await expect(phone.getByRole('alert')).toContainText('недействителен')
+  await expect(btn(panel, 'Подтвердить телефон')).toHaveCount(0)
+  await expect(btn(panel, 'Подключить телефон')).toBeEnabled()
+  expect(await phone.evaluate(() => window.networkTest.inputCalls)).toBe(0)
+})
