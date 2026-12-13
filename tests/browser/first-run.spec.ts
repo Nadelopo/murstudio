@@ -16,6 +16,7 @@ async function addCharacter(panel: Page) {
   })
 
   const editor = panel.getByRole('dialog', { name: 'Настройка лица' })
+  await btn(panel, 'Стандартное лицо').click()
   await value(editor, 'Положение Y, %', 49)
   await btn(panel, 'Симметрия глаз').click()
   await btn(panel, 'Рот').click()

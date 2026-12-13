@@ -4,6 +4,7 @@ import type { FrameRequest, TrackerMessage } from './protocol'
 
 export type CameraOutput = {
   receive(face: FaceMeasurement, time: number, image?: ImageBitmap): void
+  missing?(): void
   clear(): void
   fail(reason: Error): void
   metrics?(width: number, height: number, latencyMs: number | null): void
@@ -135,8 +136,9 @@ export function createCamera(stream: MediaStream, output: CameraOutput, trackerT
       frozen = false
       output.frozen?.(false)
       output.metrics?.(snapshot.width, snapshot.height, now - time)
-      if (!data.face || (cutout && !data.bitmap)) {
-        output.clear()
+      if (!data.face) {
+        if (output.missing) output.missing()
+        else output.clear()
       } else {
         output.receive(data.face, time, cutout ? data.bitmap : undefined)
       }
@@ -193,8 +195,11 @@ export function createCamera(stream: MediaStream, output: CameraOutput, trackerT
   return {
     ready: activate(),
     close,
-    setMode(showVideo: boolean) {
+    setMode(showVideo: boolean, change?: 'keepTracking') {
       cutout = showVideo
+      // Отзыв вырезов не меняет систему координат. У уже снятого кадра
+      // числовая поза ещё пригодна, а bitmap отсекается при получении.
+      if (!showVideo && change === 'keepTracking') return
       invalidate()
       output.frozen?.(frozen)
     },

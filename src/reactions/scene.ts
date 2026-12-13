@@ -3,16 +3,10 @@ import type { FacePose } from '../core/face'
 import type { Wardrobe } from '../art/model'
 import { layouts } from '../art/geometry'
 import type { ReactionFrame } from '../obs/protocol'
+import { vectorFaces } from '../svg-face/view'
+import type { ReactionTarget } from '../svg-face/layers'
 import { ReactionEngine, signals, type Effect, type Signals } from './engine'
 import type { ReactionRule } from './rules'
-
-type Target = {
-  node: SVGGElement
-  x: number
-  y: number
-  into: string
-  back: string
-}
 
 function matrix(value: DOMMatrix) {
   return 'matrix(' + [value.a, value.b, value.c, value.d, value.e, value.f].join(' ') + ')'
@@ -81,7 +75,7 @@ export function costume(root: SVGSVGElement, id: CharacterId | 'custom', rules?:
 export class SceneReactions {
   private presets: Wardrobe['presetRules']
   private engine?: ReactionEngine
-  private targets = new Map<string, Target>()
+  private targets = new Map<string, ReactionTarget>()
   private vector?: SVGSVGElement
   private changed = new Set<SVGGElement>()
   private frame?: number
@@ -115,6 +109,17 @@ export class SceneReactions {
     const hero = root.querySelector<SVGGElement>('#reaction-hero')!
     this.targets.set('hero', { node: hero, ...center, into: '', back: '' })
     if (!layout) return
+
+    const face = vectorFaces.get(root)
+    if (face) {
+      // Геометрия взята в покое. Начало реакции во время моргания
+      // или поворота головы не сместит центр и не обрежет зрачок.
+      this.vector = face.vector
+      for (const [name, target] of face.targets) {
+        this.targets.set(name, target)
+      }
+      return
+    }
 
     const baseScreen = root.querySelector<SVGGElement>('#base')!.getScreenCTM()
     if (!baseScreen) return
@@ -160,21 +165,29 @@ export class SceneReactions {
       const target = this.targets.get(effect.target)
       if (!target) continue
 
-      const { node, x, y, into, back } = target
+      const { node, x, y, into, back, joint } = target
       const { x: dx, y: dy, scale, degrees, opacity } = effect
       if (dx || dy || scale !== 1 || degrees) {
         movingLayer ||= effect.target !== 'hero'
-        node.setAttribute('transform', into + 'translate(' + dx + ' ' + dy +
-          ') translate(' + x + ' ' + y + ') rotate(' + degrees + ') scale(' + scale + ') translate(' + -x + ' ' + -y + ')' + back)
+        const motion = 'translate(' + dx + ' ' + dy + ') translate(' + x + ' ' + y +
+          ') rotate(' + degrees + ') scale(' + scale + ') translate(' + -x + ' ' + -y + ')'
+        node.setAttribute('transform', into + motion + back)
+        joint?.setAttribute('transform', motion)
       } else {
         node.removeAttribute('transform')
+        joint?.removeAttribute('transform')
       }
       if (opacity !== 1) {
         node.setAttribute('opacity', String(opacity))
+        joint?.setAttribute('opacity', String(opacity))
       } else {
         node.removeAttribute('opacity')
+        joint?.removeAttribute('opacity')
       }
       next.add(node)
+      if (joint) {
+        next.add(joint)
+      }
     }
     for (const node of this.changed) {
       if (!next.has(node)) {

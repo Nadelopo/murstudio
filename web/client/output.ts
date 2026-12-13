@@ -14,7 +14,7 @@ export type LocalOutput = {
 }
 
 export function showOutput(host: HTMLElement, fragment: string,
-  local?: (root: SVGSVGElement, scene: ReturnType<typeof createScene>, reset: () => void) => LocalOutput) {
+  local?: (root: SVGSVGElement, scene: ReturnType<typeof createScene>, reset: (extended: boolean) => void) => LocalOutput) {
   host.innerHTML = cat
   const root = host.querySelector('svg')!
   root.querySelector('#decoration')?.remove()
@@ -42,7 +42,7 @@ export function showOutput(host: HTMLElement, fragment: string,
         dress(root, id)
       }
       if (current !== root.dataset.character) {
-        phone.reset()
+        phone.reset(false)
       }
     },
     ready: phone.ready,

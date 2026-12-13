@@ -4,7 +4,7 @@ import { lifetime } from '../../src/core/frames'
 import type { FragmentLayout } from '../../src/scene/cutout'
 import { FaceTiles } from '../../src/scene/fragments'
 import { packFragments } from '../shared/fragments'
-import { MotionSender } from '../shared/motion'
+import { MotionSender, type TrackingLoss } from '../shared/motion'
 import { cameraMessage } from '../shared/phoneControls'
 import { encodeWebP, supportsWebP } from './codec'
 
@@ -28,10 +28,12 @@ function target(port: () => Port | undefined) {
   let opening = false
   let revision = 0
   let since = 0
+  let pendingHide: string | null = null
   let timeout: ReturnType<typeof setTimeout> | undefined
 
   function invalidate() {
     clearTimeout(timeout)
+    pendingHide = null
     revision++
     since = performance.now()
     ready.value = false
@@ -44,6 +46,10 @@ function target(port: () => Port | undefined) {
     if (!local || !remote || opening || !sender) return
     opening = true
     port()?.openFragments()
+  }
+
+  function flushHide() {
+    if (pendingHide && port()?.send(pendingHide)) pendingHide = null
   }
 
   function configure(next: number | undefined, allowed: boolean) {
@@ -87,6 +93,7 @@ function target(port: () => Port | undefined) {
     ping(text: string) {
       const ping = sender?.receive(text)
       if (!ping) return false
+      flushHide()
       if (generation && ping.generation === generation && ping.webp !== undefined) {
         remote = ping.webp
         if (!remote) {
@@ -103,13 +110,21 @@ function target(port: () => Port | undefined) {
       const text = cameraMessage(session, generation, { kind: 'layout', value })
       return !!text && !!port()?.send(text)
     },
-    lost() {
+    hideFace() {
+      configure(generation, false)
+      if (!session || !generation) return
+      pendingHide = cameraMessage(session, generation, { kind: 'hideFace' })
+      flushHide()
+    },
+    lost(reason?: TrackingLoss) {
       since = performance.now()
-      sender?.lost()
+      sender?.lost(reason)
     },
     wink() { return sender?.wink() ?? false },
     pose(value: FacePose, capturedAt: number) {
       if (!sender || capturedAt <= since) return
+      flushHide()
+      if (pendingHide) return
       const stamp = sender.pose(value, capturedAt, generation)
       if (!stamp || !ready.value || !port()?.writable()) return
 
@@ -133,12 +148,23 @@ export function usePhoneFeed(studioPort: () => Port | undefined, obsPort: () => 
   let encoding = false
   let pending = 0
 
-  function lost() {
+  function cancelEncoding() {
     revision++
     encoding = false
     tiles.clear()
-    studio.lost()
-    obs.lost()
+  }
+
+  function hideFace() {
+    cancelEncoding()
+    encodingError.value = false
+    studio.hideFace()
+    obs.hideFace()
+  }
+
+  function lost(reason?: TrackingLoss) {
+    cancelEncoding()
+    studio.lost(reason)
+    obs.lost(reason)
   }
 
   async function encode(capturedAt: number, targets: Array<((bytes: ArrayBuffer) => void) | undefined>) {
@@ -189,5 +215,5 @@ export function usePhoneFeed(studioPort: () => Port | undefined, obsPort: () => 
     studio.close()
   })
 
-  return { studio, obs, frame, lost, encodingError }
+  return { studio, obs, frame, lost, hideFace, encodingError }
 }

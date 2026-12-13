@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <circle cx="100" cy="100" r="95" fill="#ffd073"/>
+  <circle cx="57" cy="85" r="23" fill="white"/>
+  <circle cx="143" cy="85" r="23" fill="white"/>
+  <circle cx="0" cy="0" r="13" fill="#382d43" transform="translate(57 85)"/>
+  <circle cx="0" cy="0" r="13" fill="#382d43" transform="translate(143 85)"/>
+  <line x1="75" x2="125" y1="136" y2="136" stroke="#382d43" stroke-width="5"/>
+</svg>

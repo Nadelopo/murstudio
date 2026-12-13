@@ -63,6 +63,23 @@ afterEach(() => {
 })
 
 describe('Камера телефона', () => {
+  it('отделяет пропуск лица от остановки камеры во время перехода', async () => {
+    const { camera, callbacks, output, scope } = setup()
+    await camera.start()
+    const input = callbacks()
+    input.receive(face, 100)
+    camera.calibrate()
+    input.missing!()
+    input.missing!()
+    expect(output.lost).toHaveBeenCalledExactlyOnceWith('idle')
+    expect(camera.found.value).toBe(false)
+    expect(camera.calibrated.value).toBe(true)
+    camera.stop()
+    expect(output.lost).toHaveBeenCalledTimes(2)
+    expect(output.lost).toHaveBeenLastCalledWith('lost')
+    scope.stop()
+  })
+
   it('передаёт снимок именно этого измерения только для примерки вырезов', async () => {
     const { camera, output, driver, callbacks, scope } = setup()
     await camera.start()
@@ -125,7 +142,7 @@ describe('Камера телефона', () => {
 
     const measured = {
       ...face,
-      expression: { ...face.expression, blinkLeft: 1, blinkRight: 0, jaw: 0.3 },
+      expression: { blinkLeft: 1, blinkRight: 0, smileLeft: 0, smileRight: 0, jaw: 0.3 },
     }
     input.receive(measured, 125.25)
     expect(camera.found.value).toBe(true)
@@ -150,6 +167,24 @@ describe('Камера телефона', () => {
     expect(output.pose).toHaveBeenCalledTimes(2)
     scope.stop()
     expect(output.lost).toHaveBeenCalledOnce()
+  })
+
+  it('передаёт взгляд и брови без точек лица и снимков и калибрует их на самом телефоне', async () => {
+    const { camera, callbacks, output, scope } = setup()
+    await camera.start()
+    const moving = measureFace(demoFrame(3020).sample)!
+    callbacks().receive(moving, 100, {} as ImageBitmap)
+    const call = output.pose.mock.calls[0]
+    expect(call).toHaveLength(2)
+    expect(Object.keys(call[0])).toHaveLength(12)
+    expect(Object.values(call[0]).every(Number.isFinite)).toBe(true)
+    expect(call[0].gazeX).toBeLessThan(-.5)
+    expect(call[0].browLeft).toBeGreaterThan(.5)
+    expect(call[0].browRight).toBe(0)
+    camera.calibrate()
+    callbacks().receive(moving, 200)
+    expect(output.pose.mock.calls[1][0]).toMatchObject({ gazeX: 0, gazeY: 0, browLeft: 0, browRight: 0 })
+    scope.stop()
   })
 
   it('при повороте сбрасывает нейтраль и инвалидирует кадр у прежнего драйвера', async () => {

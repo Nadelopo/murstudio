@@ -3,12 +3,12 @@ import { isCharacter, type CharacterId } from '../core/characters'
 import { dress, wear } from '../scene/character'
 import type { ArtNotice } from '../art/model'
 import { createScene } from '../scene/render'
-import type { SceneFrame } from './protocol'
+import { isFacePose, type SceneFrame } from './protocol'
 
 export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let current: SceneFrame | undefined
-  let decoded: HTMLImageElement | undefined
+  let visibleMask: number | undefined
   let serial = 0
   let artRevision = 0
   let custom = false
@@ -17,6 +17,11 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
   function select(id: CharacterId) {
     preset = id
     if (!custom) {
+      // При смене встроенного героя ревизия рисунка не меняется.
+      // Не оставляем декодер предыдущей маски до следующего кадра.
+      if (current && current.character !== id) {
+        clear()
+      }
       dress(root, id)
     }
   }
@@ -43,8 +48,18 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
     clearTimeout(timer)
     serial++
     current = undefined
-    decoded = undefined
+    visibleMask = undefined
     scene.clear()
+  }
+
+  function expire() {
+    // У маски и последней числовой позы разные сроки. Повторяем готовую
+    // фазу эффектов без сброса и повторной обработки жеста.
+    if (visibleMask !== undefined && current && current.captured > visibleMask) {
+      display(current)
+    } else {
+      clear()
+    }
   }
 
   function display(frame: SceneFrame, image?: HTMLImageElement) {
@@ -55,48 +70,50 @@ export function createReceiver(root: SVGSVGElement, scene = createScene(root)) {
     }
 
     clearTimeout(timer)
-    timer = setTimeout(clear, Math.min(left, lifetime))
+    visibleMask = image ? frame.captured : undefined
+    timer = setTimeout(expire, Math.min(left, lifetime))
     scene.replay(frame.drawing, image)
     scene.reactions.replay(frame.reactions?.effects)
   }
 
   function receive(frame: SceneFrame) {
     if ((frame.artRevision ?? 0) !== artRevision) return
-    if (!isCharacter(frame.character) || Date.now() - frame.captured >= lifetime) {
+    const age = Date.now() - frame.captured
+    if (!isCharacter(frame.character) || !isFacePose(frame.drawing?.pose) ||
+        !Number.isSafeInteger(frame.captured) || age < 0 || age >= lifetime) {
       clear()
       return
     }
 
-    if (frame.mode !== current?.mode) clear()
+    if (frame.mode !== current?.mode) {
+      clear()
+    }
     select(frame.character)
-    const previous = current
     current = frame
     if (!frame.masked || frame.mode !== 'cutout') {
       serial++
-      decoded = undefined
       display(frame)
       return
     }
 
-    if (frame.captured !== previous?.captured) decoded = undefined
-    if (decoded) {
+    if (visibleMask === frame.captured) {
       scene.pose(frame.drawing.pose)
       scene.reactions.replay(frame.reactions?.effects)
       return
     }
 
+    // Пока есть свежая пара, оставляем её целиком. В отсутствие пары
+    // рисуем мимику сразу, даже при сбое загрузки или декодирования WebP.
+    if (visibleMask === undefined || Date.now() - visibleMask >= lifetime) {
+      display(frame)
+    }
     if (!frame.mask?.startsWith('data:image/webp;base64,')) return
 
     const ticket = ++serial
-    decoded = undefined
     const image = new Image()
     image.onload = () => {
       if (serial !== ticket || current?.captured !== frame.captured) return
-      decoded = image
       display(current, image)
-    }
-    image.onerror = () => {
-      if (serial === ticket) clear()
     }
     image.src = frame.mask
   }

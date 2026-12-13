@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <circle cx="100" cy="100" r="95" fill="#ffd073"/>
+  <g id="eye-left">
+    <circle cx="57" cy="85" r="23" fill="white"/>
+  </g>
+  <g id="LeftEye">
+    <g id="pupil-right">
+      <circle cx="57" cy="85" r="13" fill="#382d43"/>
+    </g>
+  </g>
+  <g id="eye-right"/>
+  <g id="mouth">
+    <line x1="75" x2="125" y1="136" y2="136" stroke="#382d43" stroke-width="5"/>
+  </g>
+</svg>

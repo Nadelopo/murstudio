@@ -31,6 +31,7 @@ export type CameraCommand =
 type Message = CameraCommand
   | { kind: 'camera'; value: CameraReport }
   | { kind: 'layout'; value: FragmentLayout }
+  | { kind: 'hideFace' }
 
 function record(value: unknown, keys: string): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -70,6 +71,7 @@ function report(value: unknown): value is CameraReport {
 }
 
 function valid(value: unknown): value is Message {
+  if (record(value, 'kind')) return value.kind === 'hideFace'
   if (record(value, 'kind value')) {
     const data = value.value
     switch (value.kind) {

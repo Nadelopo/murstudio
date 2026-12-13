@@ -62,7 +62,7 @@ export function observeTiming(role: 'panel' | 'phone' | 'obs') {
 
     const samples = scope.samples
     const bytes = pixels ? data.byteLength : encode.encode(String(data)).length
-    if (value?.kind === 'lost' && sent) {
+    if (sent && (value?.kind === 'lost' || value?.kind === 'idle')) {
       samples.lost++
     }
     if (!pixels && value.kind !== 'pose') return

@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { sanitize } from '../src/core/settings'
+import { irisLimit } from '../src/core/face'
 import type { Command } from '../src/obs/protocol'
 import type { Calibration } from '../src/studio'
 
@@ -40,7 +41,22 @@ function calibration(raw: unknown): Calibration | undefined {
     throw new Error('Повторите калибровку.')
   }
 
-  return { motion: { x, y, roll }, expression: { blinkLeft, blinkRight, smileLeft, smileRight, jaw } }
+  const checked: Calibration['expression'] = { blinkLeft, blinkRight, smileLeft, smileRight, jaw }
+  for (const key of ['browLeft', 'browRight', 'gazeX', 'gazeY'] as const) {
+    if (!Object.hasOwn(expression, key)) continue
+    const value = expression[key]
+    const limit = key === 'gazeX' ? irisLimit.x : key === 'gazeY' ? irisLimit.y : 1
+    if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > limit) {
+      throw new Error('Повторите калибровку.')
+    }
+
+    checked[key] = value
+  }
+  if ((checked.gazeX === undefined) !== (checked.gazeY === undefined)) {
+    throw new Error('Повторите калибровку.')
+  }
+
+  return { motion: { x, y, roll }, expression: checked }
 }
 
 function isMode(value: string) {

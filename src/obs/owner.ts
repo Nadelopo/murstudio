@@ -3,8 +3,9 @@ import { uniqueInput } from '../core/devices'
 import { sanitize } from '../core/settings'
 import { cat, dress, wear } from '../scene/character'
 import type { ArtNotice } from '../art/model'
+import { needsExtendedPose } from '../svg-face/bindings'
 import { createStudio } from '../studio'
-import type { Owner, Readings, SceneFrame } from './protocol'
+import { poseNumbers, type Owner, type PoseVersion, type Readings, type SceneFrame } from './protocol'
 
 // Идентификаторы устройств разных профилей Chromium не совпадают.
 // После разрешения ищем точное совпадение имени. Молчаливая замена запрещена.
@@ -30,6 +31,7 @@ export function createOwner(): Owner {
   let active = false
   let generation = 0
   let artRevision = 0
+  let version: PoseVersion = 1
   let custom = false
   let sending = false
   let maskTime = -1
@@ -49,17 +51,18 @@ export function createOwner(): Owner {
         window.murFailure?.(view.error || 'Фоновый захват остановлен.')
       }
     },
-    frame(drawing, time, reactions) {
+    frame(drawing, time, reactions, hasImage) {
       if (!active || sending || !window.murPublish) return
 
       const { mode } = studio.session.view
-      const masked = mode === 'cutout' && time !== null
+      const masked = mode === 'cutout' && time !== null && hasImage
       if (time === null || time !== lastTime) {
         captured = time === null ? Date.now() : Date.now() - Math.round(Math.max(0, performance.now() - time))
         lastTime = time
       }
       const frame: SceneFrame = {
-        mode, drawing, reactions, character: settings.character, masked, captured, generation, artRevision,
+        mode, reactions, character: settings.character, masked, captured, generation, artRevision,
+        drawing: { time: drawing.time, shake: drawing.shake, pose: poseNumbers(drawing.pose, version) },
       }
       if (masked && time !== maskTime) {
         // Здесь доступен только прозрачный слой с уже вырезанными глазами и ртом.
@@ -85,6 +88,7 @@ export function createOwner(): Owner {
     maskTime = -1
     lastTime = null
     artRevision = wardrobe?.revision ?? 0
+    version = wardrobe && needsExtendedPose(wardrobe) ? 2 : 1
     custom = !!wardrobe?.active
     studio.scene.reactions.configure(wardrobe?.presetRules)
     if (wardrobe?.active && wardrobe.character) {
@@ -123,8 +127,14 @@ export function createOwner(): Owner {
         if (source !== 'demo' && (source === 'microphone') !== (command.mode === 'voice')) return
 
         generation = command.generation ?? generation
+        const previous = settings.character
         Object.assign(settings, sanitize(command.settings))
         if (!custom) {
+          if (previous !== settings.character) {
+            studio.resetDrawing()
+            maskTime = -1
+            lastTime = null
+          }
           dress(root, settings.character)
         }
         studio.session.switchMode(command.mode)

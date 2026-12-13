@@ -21,7 +21,14 @@ export type Crop = Point & {
   angle: number
 }
 
-type Expression = {
+type Details = {
+  browLeft?: number
+  browRight?: number
+  gazeX?: number
+  gazeY?: number
+}
+
+type BasicExpression = {
   blinkLeft: number
   blinkRight: number
   smileLeft: number
@@ -30,12 +37,13 @@ type Expression = {
 }
 
 type Motion = Point & { roll: number }
-export type FacePose = Motion & Expression
+export type FacePose = Motion & BasicExpression & Details
 
-// Стороны в исходном кадре. Зеркало применяется только на выходе.
+// Стороны в исходном кадре. До калибровки gazeX/Y измерены в долях
+// ширины глаза, после — как и брови в диапазоне −1…1. Зеркало только на выходе.
 export type FaceMeasurement = {
   motion: Motion
-  expression: Expression
+  expression: BasicExpression & Details
   crops: {
     left: Crop
     right: Crop
@@ -75,6 +83,71 @@ function region(sample: FaceSample, indices: [number, number, number, number]): 
   }
 
   return { start, end, top, bottom, center: midpoint(start, end) }
+}
+
+export const irisLimit = { x: .36, y: .3 }
+
+// Проекции на отрезок между уголками и его нормаль. Наклон, сдвиг
+// головы и масштаб кадра сами по себе не задают направление взгляда.
+function iris(sample: FaceSample, eye: Region, index: number) {
+  const point = pixel(sample, index)
+  if (!point) {
+    return null
+  }
+
+  const dx = eye.end.x - eye.start.x
+  const dy = eye.end.y - eye.start.y
+  const square = dx * dx + dy * dy
+  if (square < 8 ** 2) {
+    return null
+  }
+
+  const vertical = (p: Point) => ((p.y - eye.center.y) * dx - (p.x - eye.center.x) * dy) / square
+  const x = ((point.x - eye.center.x) * dx + (point.y - eye.center.y) * dy) / square
+  const y = vertical(point)
+  const top = vertical(eye.top)
+  const bottom = vertical(eye.bottom)
+  if (bottom - top < .08 || y < top - .05 || y > bottom + .05 ||
+      Math.abs(x) > irisLimit.x || Math.abs(y) > irisLimit.y) {
+    return null
+  }
+
+  return { x, y }
+}
+
+function details(sample: FaceSample, left: Region, right: Region): Details {
+  const { scores } = sample
+  const result: Details = {}
+  const brow = (up: number, down: number) => {
+    if (Number.isFinite(up) && Number.isFinite(down) && up >= 0 && up <= 1 && down >= 0 && down <= 1) {
+      return up - down
+    }
+  }
+
+  const browLeft = brow(scores.browOuterUpRight, scores.browDownRight)
+  const browRight = brow(scores.browOuterUpLeft, scores.browDownLeft)
+  if (browLeft !== undefined) {
+    result.browLeft = browLeft
+  }
+  if (browRight !== undefined) {
+    result.browRight = browRight
+  }
+
+  // При моргании модель по-прежнему возвращает точки радужки, но они
+  // скачут вниз. Не подмешиваем такие кадры в позу или калибровку.
+  if (scores.eyeBlinkLeft >= .45 || scores.eyeBlinkRight >= .45) {
+    return result
+  }
+
+  const a = iris(sample, left, 468)
+  const b = iris(sample, right, 473)
+  if (a && b && Math.abs(a.x - b.x) < .22 && Math.abs(a.y - b.y) < .13) {
+    const center = midpoint(a, b)
+    result.gazeX = center.x
+    result.gazeY = center.y
+  }
+
+  return result
 }
 
 function crop(region: Region, angle: number, eyeDistance: number, kind: 'eye' | 'mouth'): Crop | null {
@@ -163,12 +236,13 @@ export function measureFace(sample: FaceSample): FaceMeasurement | null {
       smileLeft: score(scores.mouthSmileRight),
       smileRight: score(scores.mouthSmileLeft),
       jaw: score(scores.jawOpen),
+      ...details(sample, leftEye, rightEye),
     },
     crops: { left, right, mouth },
   }
 }
 
-const neutral = {
+const neutral: Pick<FaceMeasurement, 'motion' | 'expression'> = {
   motion: { x: 0.5, y: 0.42, roll: 0 },
   expression: { blinkLeft: 0, blinkRight: 0, smileLeft: 0, smileRight: 0, jaw: 0 },
 }
@@ -181,7 +255,7 @@ function relative(value: number, baseline: number) {
 
 export class FaceAnimator {
   private origin = neutral
-  private previous: Motion | null = null
+  private previous: (Motion & Details) | null = null
   private lastTime = 0
 
   calibrate({ motion, expression }: Pick<FaceMeasurement, 'motion' | 'expression'>) {
@@ -207,17 +281,18 @@ export class FaceAnimator {
     const smooth = (key: keyof Motion, gain: number, limit: number) => {
       const target = clamp((motion[key] - origin[key]) * gain, -limit, limit)
       const start = previous?.[key] ?? target
-      return start + (target - start) * alpha
+      return clamp(start + (target - start) * alpha, -limit, limit)
     }
 
     const x = smooth('x', 0.34, 0.07)
     const y = smooth('y', 0.28, 0.07)
     const roll = smooth('roll', 1, 0.35)
-    this.previous = { x, y, roll }
+    const extra = this.animateDetails(expression, alpha)
+    this.previous = { x, y, roll, ...extra }
     this.lastTime = now
 
     // Быстрые подмигивания не проходят через фильтр положения головы.
-    const coefficient = (key: keyof Expression) => relative(expression[key], this.origin.expression[key])
+    const coefficient = (key: keyof BasicExpression) => relative(expression[key], this.origin.expression[key])
     return {
       x: mirror ? -x : x,
       y,
@@ -227,6 +302,37 @@ export class FaceAnimator {
       smileLeft: coefficient(mirror ? 'smileRight' : 'smileLeft'),
       smileRight: coefficient(mirror ? 'smileLeft' : 'smileRight'),
       jaw: coefficient('jaw'),
+      ...(!extra || !mirror ? extra : {
+        browLeft: extra.browRight, browRight: extra.browLeft, gazeX: -extra.gazeX || 0, gazeY: extra.gazeY,
+      }),
+    }
+  }
+
+  private animateDetails(expression: FaceMeasurement['expression'], alpha: number) {
+    const { browLeft, browRight, gazeX, gazeY } = expression
+    if (browLeft === undefined && browRight === undefined && gazeX === undefined && gazeY === undefined) return
+
+    const smooth = (key: keyof Details, noise: number, range: number) => {
+      const current = expression[key]
+      if (current === undefined || !Number.isFinite(current)) {
+        return 0
+      }
+
+      // Без калибровки допускаем, что при прямом взгляде радужка выше
+      // уголков. После неё порог одинаков по обе стороны от личной нейтрали.
+      const baseline = this.origin.expression[key]
+      const origin = baseline ?? (key === 'gazeY' ? clamp(current, -.08, 0) : 0)
+      const delta = current - origin
+      const target = Math.sign(delta) * clamp((Math.abs(delta) - noise) / range, 0, 1)
+      const previous = this.previous?.[key] ?? target
+      return clamp(previous + (target - previous) * alpha, -1, 1)
+    }
+
+    return {
+      browLeft: smooth('browLeft', .065, .42),
+      browRight: smooth('browRight', .065, .42),
+      gazeX: smooth('gazeX', .025, .115),
+      gazeY: smooth('gazeY', .015, .065),
     }
   }
 }

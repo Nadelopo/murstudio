@@ -1,5 +1,7 @@
 import { CaptureSession, type SessionView } from './core/session'
 import { FaceAnimator, measureFace, type FaceMeasurement } from './core/face'
+import { FaceTransition } from './core/faceTransition'
+import { Freshness, lifetime } from './core/frames'
 import { VoiceAnimator } from './core/voice'
 import { demoFrame } from './core/demo'
 import { createCamera } from './media/camera'
@@ -20,13 +22,15 @@ type Display = {
   demoError(): void
   metrics(value: Metrics): void
   frozen(value: boolean): void
-  frame?(drawing: Drawing, captureTime: number | null, reactions?: ReactionFrame): void
+  frame?(drawing: Drawing, captureTime: number | null, reactions: ReactionFrame | undefined, masked: boolean): void
 }
 
 export function createStudio(root: SVGSVGElement, settings: Settings, ui: Display) {
   const scene = createScene(root)
   const meter = new PerformanceMeter(ui.metrics)
   const face = new FaceAnimator()
+  const transition = new FaceTransition()
+  const idleDeadline = new Freshness(() => paintIdle(performance.now()))
   const voice = new VoiceAnimator()
   const demoImage = createDemoImage()
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -34,6 +38,7 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
   let camera: ReturnType<typeof createCamera> | undefined
   let latest: FaceMeasurement | undefined
   let captureTime: number | null = null
+  let masked = false
   let origin: Calibration | undefined
   let activeLabel = ''
   let nextPaint = 0
@@ -43,10 +48,37 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
   let previous: SessionView | undefined
 
   function clearFace() {
+    idleDeadline.cancel()
+    transition.reset()
     latest = undefined
     captureTime = null
+    masked = false
     face.resetMotion()
     scene.clear()
+    ui.tracking(false)
+  }
+
+  function paintIdle(now: number) {
+    const pose = transition.idle(now)
+    if (pose) scene.pose(pose)
+    if (!transition.moving) {
+      idleDeadline.cancel()
+      captureTime = null
+    }
+  }
+
+  function missing() {
+    if (!latest || captureTime === null) return
+
+    transition.lose(scene.drawing().pose, performance.now(), captureTime + lifetime)
+    latest = undefined
+    masked = false
+    scene.unmask()
+    scene.reactions.reset()
+    face.resetMotion()
+    // Пустые кадры подтверждают работу камеры, но не продлевают
+    // последнюю позу, даже если браузер приостановил отрисовку.
+    idleDeadline.update(captureTime)
     ui.tracking(false)
   }
 
@@ -60,16 +92,18 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
     const { mode, source } = session.view
     if (mode === 'voice' || (source !== 'camera' && source !== 'demo')) return
 
-    if (mode === 'cutout' && !image) {
-      clearFace()
-      return
-    }
-
+    // Уголки глаз могут быть видны, когда край маски уже за кадром.
+    // В таком случае жива числовая поза, но нельзя повторять старые пиксели.
     if (mode === 'cutout' && image) {
       scene.cutout(measurement, image, settings)
+      masked = true
+    } else if (masked) {
+      scene.unmask()
+      masked = false
     }
     if (!latest) {
-      scene.pose(face.step(measurement, time, settings.face))
+      idleDeadline.cancel()
+      scene.pose(transition.track(face.step(measurement, time, settings.face), performance.now()))
     }
 
     latest = measurement
@@ -117,10 +151,13 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
     // Вставки обновляются в момент получения снимка. Движение головы
     // сглаживается на каждом такте отрисовки, независимо от скорости Worker.
     if (latest) {
-      scene.pose(face.step(latest, now, settings.face))
-      reactions = scene.reactions.drive(scene.drawing().pose, now)
+      const pose = face.step(latest, now, settings.face)
+      scene.pose(transition.track(pose, now))
+      reactions = scene.reactions.drive(pose, now)
+    } else if (transition.moving) {
+      paintIdle(now)
     }
-    ui.frame?.(scene.drawing(), captureTime, reactions)
+    ui.frame?.(scene.drawing(), captureTime, reactions, masked)
   }
 
   const session = new CaptureSession({
@@ -133,7 +170,7 @@ export function createStudio(root: SVGSVGElement, settings: Settings, ui: Displa
       }
 
       camera = createCamera(stream, {
-        receive, clear: clearFace, fail, metrics: (w, h, delay) => meter.sample(w, h, delay),
+        receive, missing, clear: clearFace, fail, metrics: (w, h, delay) => meter.sample(w, h, delay),
         frozen: ui.frozen,
       })
       return camera

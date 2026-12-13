@@ -307,6 +307,9 @@ export function useOutput(settings: Settings, view: ShallowRef<SessionView>, ui:
   watch(() => [settings.voice, settings.face, settings.eyes, settings.mouth, settings.devices],
     () => change(), { deep: true, flush: 'sync' })
   watch(() => settings.character, () => {
+    if (transmitting.value) {
+      receiver.select(settings.character)
+    }
     // У приватной сцены смену пресета и фона подтверждает одна команда галереи.
     if (!access) {
       change()

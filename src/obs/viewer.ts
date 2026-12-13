@@ -3,22 +3,24 @@ import { createReceiver } from './receiver'
 import { PrivateStream } from './stream'
 import { showOutput, type LocalOutput } from '../../web/client/output'
 import type { SourceState } from '../../web/shared/protocol'
+import type { CharacterId } from '../core/characters'
 import type { SceneFrame } from './protocol'
 import type { createScene } from '../scene/render'
 import './viewer.css'
-import { emptyWardrobe } from '../art/model'
+import { emptyWardrobe, type ArtNotice } from '../art/model'
+import { needsExtendedPose } from '../svg-face/bindings'
 
-function local(root: SVGSVGElement, scene: ReturnType<typeof createScene>, resetPhone: () => void): LocalOutput {
+function local(root: SVGSVGElement, scene: ReturnType<typeof createScene>, resetPhone: (extended: boolean) => void): LocalOutput {
   const receiver = createReceiver(root, scene)
   let state: SourceState | undefined
   let events: PrivateStream | undefined
   let hasArt = false
-  let hasPreset = false
+  let preset: CharacterId | undefined
   let revision = 0
   root.style.display = 'none'
 
   function visibility() {
-    root.style.display = hasArt && hasPreset && state && state.source !== 'stopped' ? '' : 'none'
+    root.style.display = hasArt && preset && state && state.source !== 'stopped' ? '' : 'none'
   }
 
   function clear() {
@@ -30,13 +32,13 @@ function local(root: SVGSVGElement, scene: ReturnType<typeof createScene>, reset
   return {
     character(id) {
       receiver.select(id)
-      hasPreset = true
+      preset = id
       visibility()
     },
     access(token) {
       revision++
       hasArt = false
-      hasPreset = false
+      preset = undefined
       events?.close()
       receiver.clear()
       receiver.wardrobe(emptyWardrobe())
@@ -44,13 +46,15 @@ function local(root: SVGSVGElement, scene: ReturnType<typeof createScene>, reset
       root.style.display = 'none'
       if (!token) return
 
+      resetPhone(false)
       events = new PrivateStream('/_mur/view', token)
       events.addEventListener('wardrobe', async event => {
         const ticket = ++revision
-        resetPhone()
+        const notice: ArtNotice = JSON.parse((event as MessageEvent).data)
+        resetPhone(needsExtendedPose(notice))
         hasArt = false
         visibility()
-        receiver.wardrobe(JSON.parse((event as MessageEvent).data))
+        receiver.wardrobe(notice)
         const image = root.querySelector<SVGImageElement>('image[data-art]')
         if (image) {
           try {
@@ -69,7 +73,7 @@ function local(root: SVGSVGElement, scene: ReturnType<typeof createScene>, reset
       events.addEventListener('frame', event => {
         const frame: SceneFrame = JSON.parse((event as MessageEvent).data)
         if (!state || state.source === 'phone' || state.source === 'idle' || state.source === 'stopped' ||
-          frame.generation !== state.generation || frame.mode !== state.mode) return
+          frame.generation !== state.generation || frame.mode !== state.mode || frame.character !== preset) return
 
         receiver.receive(frame)
       })

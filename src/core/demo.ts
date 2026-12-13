@@ -76,6 +76,21 @@ export function demoFrame(elapsed: number) {
   setRegion(reflected ? left : right, tile === 3 || tile === 4 ? closedRight : openRight)
   setRegion(mouth, lips[tile])
 
+  // Отдельные движения в демо. Угол и положение головы задаются выше,
+  // зрачки двигаются между уголками уже повёрнутых глаз.
+  const gazeX = .12 * (pulse(phase, 3020, 670) - pulse(phase, 7430, 620))
+  const gazeY = -.05 - .055 * pulse(phase, 4640, 440)
+  function setIris(index: number, [start, end]: number[]) {
+    const a = points[start]
+    const b = points[end]
+    points[index] = {
+      x: (a.x + b.x) / 2 + gazeX * (b.x - a.x) - gazeY * (b.y - a.y),
+      y: (a.y + b.y) / 2 + gazeX * (b.y - a.y) + gazeY * (b.x - a.x),
+    }
+  }
+  setIris(468, left)
+  setIris(473, right)
+
   const sample: FaceSample = {
     points, width: size, height: size,
     scores: {
@@ -83,6 +98,10 @@ export function demoFrame(elapsed: number) {
       eyeBlinkRight: Math.max(blink, otherWink),
       mouthSmileLeft: Math.max(smile, wink * 0.85),
       mouthSmileRight: Math.max(smile, otherWink * 0.85),
+      browOuterUpLeft: .42 * pulse(phase, 3020, 520),
+      browOuterUpRight: .42 * pulse(phase, 7430, 520),
+      browDownLeft: 0,
+      browDownRight: 0,
       jawOpen: jaw,
     },
   }

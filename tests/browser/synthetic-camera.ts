@@ -16,6 +16,8 @@ type Probe = {
   angle: number
   freeze: boolean
   repeat: boolean
+  gaze?: number
+  brow?: number
 }
 
 export type CameraWindow = typeof window & { probe: Probe }
@@ -118,6 +120,27 @@ export async function syntheticCamera(page: Page, fixtureUrl?: string, backgroun
               ctx.translate(320, 240)
               ctx.rotate(angle)
               ctx.drawImage(image, (tile % 3) * 512, Math.floor(tile / 3) * 512, 512, 512, -210, -210, 420, 420)
+              // При нейтральной позе меняем только радужки или одну бровь.
+              // Координаты трекера по-прежнему вычисляет рабочая модель.
+              if (!tile && (probe.gaze || probe.brow)) {
+                ctx.translate(-210, -210)
+                ctx.scale(420 / 512, 420 / 512)
+                if (probe.gaze) {
+                  for (const x of [185, 335]) {
+                    ctx.save()
+                    ctx.beginPath()
+                    ctx.ellipse(x, 199, 31, 13, 0, 0, Math.PI * 2)
+                    ctx.clip()
+                    ctx.drawImage(image, x - 46, 178, 92, 42, x - 46 + probe.gaze, 178, 92, 42)
+                    ctx.restore()
+                  }
+                }
+                if (probe.brow) {
+                  const x = probe.brow
+                  ctx.drawImage(image, x, 130, 113, 48, x, 112, 113, 48)
+                  ctx.drawImage(image, x, 124, 113, 12, x, 160, 113, 14)
+                }
+              }
               ctx.restore()
             }
 
@@ -148,7 +171,13 @@ export function inspectCamera(page: Page) {
 export function show(page: Page, tile: number, angle = 0, freeze = false) {
   return page.evaluate(values => {
     Object.assign((window as CameraWindow).probe, values)
-  }, { tile, angle, freeze, repeat: false })
+  }, { tile, angle, freeze, repeat: false, gaze: 0, brow: 0 })
+}
+
+export function expression(page: Page, gaze = 0, brow = 0) {
+  return page.evaluate(values => {
+    Object.assign((window as CameraWindow).probe, values)
+  }, { tile: 0, angle: 0, freeze: false, repeat: false, gaze, brow })
 }
 
 export function button(page: Page, name: string) {

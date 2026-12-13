@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <circle cx="100" cy="100" r="95" fill="#ffeace"/>
+  <g id="glasses" fill="#8fbbda" stroke="#382d43" stroke-width="5">
+    <path d="M79 87 Q100 69 121 87 M28 80 L7 62 M172 80 L193 62" fill="none"/>
+    <circle cx="54" cy="89" r="27"/>
+    <circle cx="146" cy="89" r="27"/>
+  </g>
+  <g id="mouth">
+    <path d="M80 141 Q100 151 120 141" fill="none" stroke="#382d43" stroke-width="6"/>
+  </g>
+</svg>

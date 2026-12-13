@@ -20,6 +20,7 @@ import Panel from '../web/client/Panel.vue'
 import Decisions from '../web/client/Decisions.vue'
 import { usePhoneAddress } from './phone'
 import { emptyWardrobe, type ArtGrant, type ArtNotice } from './art/model'
+import { needsExtendedPose } from './svg-face/bindings'
 import './style.css'
 
 const stage = useTemplateRef('stage')
@@ -61,7 +62,13 @@ const uncertain = ref(false)
 const repeatSource = ref<SessionView['source']>('stopped')
 const repeatLabel = computed(() => repeatSource.value === 'demo' ? 'Повторить запуск демо' : 'Повторить выбор устройства')
 const control = useOutput(settings, view, {
-  appearance(value) { wardrobe.value = value },
+  appearance(value) {
+    const previous = wardrobe.value
+    wardrobe.value = value
+    if (previous.revision !== value.revision || previous.active !== value.active) {
+      owner.resetPlayback(needsExtendedPose(value))
+    }
+  },
   label(value) { activeLabel.value = value },
   readings(values) {
     stats.value = values.stats
@@ -88,11 +95,15 @@ function preference(key: string, value?: boolean) {
   }
 }
 
-function prepareScene() {
+function prepareScene(forDraft = false) {
   if (state.value || waiting.value) return
 
   owner.character.value = settings.character
-  owner.open()
+  if (forDraft) {
+    owner.openForDraft()
+  } else {
+    owner.open()
+  }
 }
 
 async function authorizeArt(binding?: ArtGrant) {
@@ -109,7 +120,7 @@ async function authorizeArt(binding?: ArtGrant) {
   if (locked.value) {
     throw new Error('Дождитесь переключения источника и повторите действие.')
   }
-  prepareScene()
+  prepareScene(true)
   if (!access.value || !available.value || !state.value) {
     await new Promise<void>((resolve, reject) => {
       const finish = (error?: string) => {
@@ -450,6 +461,10 @@ watch(() => state.value?.character, id => {
 })
 watch(() => settings.character, id => {
   if (!wardrobe.value.active) {
+    owner.resetPlayback(false)
+    if (studio.session.view.source === 'camera') {
+      studio.resetDrawing()
+    }
     dress(root, id)
   }
 }, { flush: 'sync' })
@@ -516,7 +531,7 @@ onBeforeUnmount(() => {
         <template v-else>{{ owner.previewReady.value ? 'Превью подключено' : owner.previewFailed.value ? 'Нет превью' : 'Ждём превью' }}</template>
       </div>
       <CharacterPicker v-if="!obs" v-model="settings.character" :wardrobe="wardrobe"
-        :managed="!!state && !legacy" :authorize="authorizeArt" />
+        :managed="!!state && !legacy" :access="access" :authorize="authorizeArt" />
       <SceneStats v-if="!obs && (view.source === 'demo' || view.source === 'microphone' || view.source === 'camera')"
         :stats="stats" :camera="view.source === 'camera'" />
       <!-- Разметка импортирована из локального SVG и не содержит пользовательского ввода. -->

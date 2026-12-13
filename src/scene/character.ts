@@ -5,6 +5,7 @@ import { customLayout, layouts, originalLayer, presets, stageBox } from '../art/
 import { features, type CustomCharacter } from '../art/model'
 import { artElement } from '../art/vectorView'
 import { costume } from '../reactions/scene'
+import { createVectorFace, vectorFaces } from '../svg-face/view'
 
 export { cat }
 const layers = import.meta.glob<string>('./skins/*.svg', { eager: true, import: 'default', query: '?raw' })
@@ -58,6 +59,8 @@ export function dress(root: SVGSVGElement, id: CharacterId) {
 
   if (layouts.delete(root)) {
     artLayers.delete(root)
+    vectorFaces.get(root)?.detach()
+    vectorFaces.delete(root)
     resizeLayer(root, originalLayer)
     restoreFeatures(root)
     delete root.dataset.artRevision
@@ -124,7 +127,6 @@ export function wear(root: SVGSVGElement, character: CustomCharacter) {
   if (!layouts.has(root)) {
     dress(root, 'cat')
     resizeLayer(root, stageBox)
-    root.querySelector('#body')!.replaceChildren()
     root.querySelector('#front')!.replaceChildren()
     root.querySelector('#brows')!.setAttribute('display', 'none')
     root.querySelector('#decoration')?.setAttribute('display', 'none')
@@ -135,15 +137,39 @@ export function wear(root: SVGSVGElement, character: CustomCharacter) {
   root.querySelector('#cat-title')!.textContent = character.name
 
   const base = root.querySelector('#base')!
-  if (artLayers.get(root) !== character.layers || !base.querySelector('[data-art]')) {
-    const image = artElement(character.layers[0])
-    image.setAttribute('data-art', character.layers[0].kind)
+  const layer = character.layers[0]
+  const face = character.version === 2 ? character.svgFace : undefined
+  const current = artLayers.get(root)
+  const bindings = face && JSON.stringify(face.bindings)
+  if (current?.layer !== layer || current.bindings !== bindings) {
+    const image = artElement(layer)
+    image.setAttribute('data-art', layer.kind)
     image.setAttribute('x', String(box.x))
     image.setAttribute('y', String(box.y))
     image.setAttribute('width', String(box.width))
     image.setAttribute('height', String(box.height))
-    base.replaceChildren(image)
-    artLayers.set(root, character.layers)
+    vectorFaces.get(root)?.detach()
+    const animation = face && layer.kind === 'svg'
+      ? createVectorFace(root, image as SVGSVGElement, layer, layout, face)
+      : undefined
+    // Весь авторский SVG остаётся единым, с прежним порядком рисования.
+    // При собственной голове только её части следуют за движением #head.
+    const body = root.querySelector('#body')!
+    if (animation?.split) {
+      base.replaceChildren()
+      body.replaceChildren(image)
+    } else {
+      body.replaceChildren()
+      base.replaceChildren(image)
+    }
+    if (animation) {
+      vectorFaces.set(root, animation)
+    } else {
+      vectorFaces.delete(root)
+    }
+    artLayers.set(root, { layer, bindings })
+  } else if (face) {
+    vectorFaces.get(root)!.configure(face, layout)
   }
   base.querySelectorAll('[data-backing]').forEach(node => node.remove())
 
@@ -151,7 +177,8 @@ export function wear(root: SVGSVGElement, character: CustomCharacter) {
     const area = layout[key]
     const { x, y, angle, width, height, enabled, backing } = area
     const transform = 'translate(' + x + ' ' + y + ') rotate(' + angle + ')'
-    if (enabled && backing) {
+    const standard = enabled && (!face || face.standard.includes(key))
+    if (standard && backing) {
       const cover = document.createElementNS(svg, 'ellipse')
       cover.setAttribute('data-backing', key)
       cover.setAttribute('transform', transform)
@@ -167,12 +194,15 @@ export function wear(root: SVGSVGElement, character: CustomCharacter) {
       ? ' scale(' + width / 140 + ' ' + height / 110 + ') translate(0 -38)'
       : ' scale(' + (key === 'right' ? -width : width) / 128 + ' ' + height / 118 + ')'
     group.setAttribute('transform', transform + scale)
-    group.setAttribute('display', enabled ? 'inline' : 'none')
+    group.setAttribute('display', standard ? 'inline' : 'none')
   }
   costume(root, 'custom', character.rules)
 }
 
-const artLayers = new WeakMap<SVGSVGElement, CustomCharacter['layers']>()
+const artLayers = new WeakMap<SVGSVGElement, {
+  layer: CustomCharacter['layers'][0]
+  bindings?: string
+}>()
 const previews = new Map<CharacterId, string>()
 export function portrait(id: CharacterId) {
   if (id === 'potato') return potato

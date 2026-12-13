@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Page } from '@playwright/test'
 import { btn, connectOutput, desktopCamera, enable, expect, pair, test } from './connected'
-import { loadArt, value } from './art'
+import { loadArtWithStandardFace, value } from './art'
 import { inspectCamera } from './synthetic-camera'
 import { recordOutput } from '../support/recording'
 import { instrumentCamera } from '../support/sampling'
@@ -66,7 +66,7 @@ test('запись трёх источников на одном приёмни�
     })
   })
   await page.goto('/')
-  const editor = await loadArt(page, {
+  const editor = await loadArtWithStandardFace(page, {
     name: 'Мандарин.svg', mimeType: 'image/svg+xml', buffer: readFileSync('docs/examples/mandarin.svg'),
   })
   await value(editor, 'Положение Y, %', 49)

@@ -76,6 +76,22 @@ afterEach(() => {
 })
 
 describe('Одно измерение на два независимых канала', () => {
+  it('получатели разных версий видят разрешённые числа и вырезы именно своего кадра', async () => {
+    const { feed, panel, viewer, finish } = await setup()
+    const request = JSON.parse(ping(studio, 4, true, 2))
+    expect(feed.studio.ping(JSON.stringify({ ...request, v: 2 }))).toBe(true)
+    expect(feed.studio.ping(JSON.stringify(request))).toBe(false)
+    vi.advanceTimersByTime(10)
+    const extended = { ...pose, browLeft: 1, browRight: -.2, gazeX: .5, gazeY: -.4 }
+    feed.frame(extended, performance.now(), true, face, bitmap)
+    await finish(0)
+    for (const [port, v, expected] of [[panel, 2, extended], [viewer, 1, pose]] as const) {
+      const frame = unpackFragments(port.sendFragments.mock.calls[0][0])!
+      expect(JSON.parse(port.send.mock.lastCall![0])).toEqual({ ...frame.stamp, v, kind: 'pose', pose: expected })
+    }
+    expect(encodeWebP).toHaveBeenCalledOnce()
+  })
+
   it.each([
     { local: true, remote: true },
     { local: true, remote: false },
@@ -130,9 +146,11 @@ describe('Одно измерение на два независимых кан�
     draw()
     draw()
     expect(encodeWebP).toHaveBeenCalledOnce()
-    feed.lost()
-    feed.studio.configure(4, false)
-    feed.obs.configure(4, false)
+    feed.hideFace()
+    for (const output of [panel, viewer]) {
+      expect(JSON.parse(output.send.mock.lastCall![0])).toMatchObject({ generation: 4, control: { kind: 'hideFace' } })
+      expect(output.send.mock.calls.some(([text]) => JSON.parse(text).kind === 'lost')).toBe(false)
+    }
     draw()
     expect(encodeWebP).toHaveBeenCalledOnce()
     feed.studio.configure(4, true)
@@ -147,6 +165,21 @@ describe('Одно измерение на два независимых кан�
       expect(output.sendFragments).toHaveBeenCalledOnce()
       expect(unpackFragments(output.sendFragments.mock.calls[0][0])?.stamp.capturedAt).toBe(40)
     }
+  })
+
+  it('при занятом канале досылает отзыв до следующей позы только этому получателю', async () => {
+    const { feed, panel, viewer, draw } = await setup()
+    viewer.send.mockReturnValueOnce(false)
+    feed.hideFace()
+    panel.send.mockClear()
+    viewer.send.mockClear()
+    draw()
+    const kinds = (output: typeof panel) => output.send.mock.calls.map(([text]) => {
+      const message = JSON.parse(text)
+      return message.control?.kind ?? message.kind
+    })
+    expect(kinds(panel)).toEqual(['pose'])
+    expect(kinds(viewer)).toEqual(['hideFace', 'pose'])
   })
 
   it('смена режима останавливает доставку в оба канала даже при позднем кодировании', async () => {

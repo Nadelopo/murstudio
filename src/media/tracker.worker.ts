@@ -84,7 +84,9 @@ async function start() {
         send({ kind: 'result', face, bitmap }, [bitmap])
       } else {
         bitmap.close()
-        send({ kind: 'result', face: cutout ? null : face })
+        // У края кадра вырез может выйти за границы. Для числовой позы
+        // достаточно точек лица, и изображение в этом случае не возвращаем.
+        send({ kind: 'result', face })
       }
     } catch {
       bitmap.close()

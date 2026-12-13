@@ -40,7 +40,7 @@ async function connect(page: Page, phone: Page, obs?: Page, cutout = true) {
         const [packet] = args
         if (typeof packet === 'string') {
           const value = JSON.parse(packet)
-          if (value.kind === 'lost') {
+          if (value.kind === 'lost' || value.kind === 'idle') {
             audit.streak = 0
           }
           if (value.kind === 'pose') {
@@ -615,5 +615,8 @@ test('потеря только вырезов не запускает повт�
   expect(await hero.getAttribute('data-count')).toBe('1')
   await phone.evaluate(() => { (window as Wire).audit.hold = false })
   await expect(inserts(obs)).toHaveAttribute('visibility', 'visible')
+  expect(await hero.getAttribute('data-count')).toBe('1')
+  await btn(phone, 'Скрыть лицо').click()
+  await numeric(phone, page, obs)
   expect(await hero.getAttribute('data-count')).toBe('1')
 })

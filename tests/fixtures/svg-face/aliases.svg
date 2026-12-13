@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 15 200 200">
+  <g transform="translate(-20 15)">
+    <circle cx="100" cy="100" r="95" fill="#ffd073"/>
+    <g id="left_eye" transform="translate(57 85)">
+      <circle r="23" fill="white"/>
+      <circle r="13" fill="#382d43"/>
+    </g>
+    <g id="eye-R" transform="translate(143 85) rotate(-8) scale(1 1.15)">
+      <circle r="23" fill="white"/>
+      <circle r="13" fill="#382d43"/>
+    </g>
+    <g id="mouth">
+      <line x1="75" x2="125" y1="136" y2="136" stroke="#382d43" stroke-width="5"/>
+    </g>
+  </g>
+</svg>

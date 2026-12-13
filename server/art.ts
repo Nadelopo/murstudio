@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http'
 import { emptyWardrobe, numberIn, object, readCharacter, type ArtNotice } from '../src/art/model'
 import { ArtStore } from './artStore'
 import { isCharacter, type CharacterId } from '../src/core/characters'
+import { faceReport } from '../src/svg-face/report'
 
 export async function readArt(request: IncomingMessage) {
   const limit = 9 * 1024 * 1024
@@ -48,7 +49,12 @@ export function createArt(test: boolean) {
       return emptyWardrobe()
     }
     if (body.action === 'save') {
-      return store.commit(scope, expected, readCharacter(body.character), true)
+      const character = readCharacter(body.character)
+      if (character.version === 2 && faceReport(character).status !== 'ready') {
+        throw new Error('Для нерешённых черт SVG выберите слой, стандартную черту или «Оставить как есть».')
+      }
+
+      return store.commit(scope, expected, character, true)
     }
     if (body.action === 'rules') {
       const current = store.get(scope)

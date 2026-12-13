@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
-import { loadArt } from './art'
+import { loadArtWithStandardFace } from './art'
 import { btn, calibrate, connectOutput, enable, expect, pair, test } from './connected'
 import { inspectCamera, show } from './synthetic-camera'
 
@@ -55,7 +55,7 @@ test('подмигивание с камеры телефона без пане�
   await pair(page, phone)
   await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 16000 })
 
-  const editor = await loadArt(page, {
+  const editor = await loadArtWithStandardFace(page, {
     name: 'Заяц.svg', mimeType: 'image/svg+xml', buffer: readFileSync('docs/examples/rabbit.svg'),
   })
   await editor.getByRole('button', { name: 'Реакции', exact: true }).click()

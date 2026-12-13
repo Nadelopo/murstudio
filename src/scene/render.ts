@@ -1,14 +1,12 @@
 import type { FaceMeasurement, FacePose } from '../core/face'
+import { restingPose as neutral } from '../core/faceTransition'
 import type { Settings } from '../core/settings'
 import { Cutout, type FragmentLayout } from './cutout'
 import { SceneReactions } from '../reactions/scene'
 import { layouts, poseWithinStage, presets, project, stageBox } from '../art/geometry'
+import { vectorFaces } from '../svg-face/view'
 
 export type Drawing = { pose: FacePose; shake: number; time: number }
-
-const neutral: FacePose = {
-  x: 0, y: 0, roll: 0, blinkLeft: 0, blinkRight: 0, smileLeft: 0, smileRight: 0, jaw: 0,
-}
 
 function set(element: Element, attribute: string, value: string) {
   if (element.getAttribute(attribute) !== value) {
@@ -96,16 +94,21 @@ export function createScene(root: SVGSVGElement) {
 
   function paint(pose: FacePose, shake = 0, time = 0) {
     drawing = { pose, shake, time }
-    const dx = (shake * 10 * Math.sin(time / 10)).toFixed(2)
-    const dy = (-shake * 13 + shake * 9 * Math.sin(time / 14)).toFixed(2)
+    const dx = shake * 10 * Math.sin(time / 10)
+    const dy = -shake * 13 + shake * 9 * Math.sin(time / 14)
     const angle = (pose.roll * 180 / Math.PI).toFixed(2)
     const layout = layouts.get(root)
     const p = layout?.pivot ?? pivot
     const { x, y } = layout
       ? poseWithinStage(layout, pose.roll, pose.x * 480, pose.y * 440)
       : { x: pose.x * 480, y: headOffsetY(pose.y, pose.roll) }
-    set(performer, 'transform', 'translate(' + dx + ' ' + dy + ')')
-    set(head, 'transform', 'translate(' + x.toFixed(2) + ' ' + y.toFixed(2) + ') rotate(' + angle + ' ' + p.x + ' ' + p.y + ')')
+    const face = vectorFaces.get(root)
+    const tx = x + (face?.split ? dx : 0)
+    const ty = y + (face?.split ? dy : 0)
+    const movement = 'translate(' + tx.toFixed(2) + ' ' + ty.toFixed(2) + ') rotate(' + angle + ' ' + p.x + ' ' + p.y + ')'
+    set(performer, 'transform', face?.split ? 'translate(0 0)' : 'translate(' + dx.toFixed(2) + ' ' + dy.toFixed(2) + ')')
+    set(head, 'transform', movement)
+    face?.paint(pose, live, tx || ty || pose.roll ? movement : '')
     if (live) return
 
     eyelid(eyeLeft, lidLeft, browLeft, pose.blinkLeft, pose.smileLeft)
@@ -146,13 +149,17 @@ export function createScene(root: SVGSVGElement) {
       paint(frame.pose, frame.shake, frame.time)
     },
     voice(jaw: number, blink: number, shake: number, time: number) {
+      showMask(false)
       paint({ ...neutral, blinkLeft: blink, blinkRight: blink, jaw }, shake, time)
     },
     pose(pose: FacePose) {
       paint(pose)
     },
     unmask() {
+      if (!live) return
+
       showMask(false)
+      paint(drawing.pose, drawing.shake, drawing.time)
     },
     fragments(pose: FacePose, image: CanvasImageSource, layout?: FragmentLayout) {
       masks.fragments(image, layout)
@@ -161,7 +168,10 @@ export function createScene(root: SVGSVGElement) {
     },
     cutout(face: FaceMeasurement, image: CanvasImageSource, settings: Settings) {
       masks.draw(image, face.crops, settings)
-      showMask(true)
+      if (!live) {
+        showMask(true)
+        paint(drawing.pose, drawing.shake, drawing.time)
+      }
     },
   }
 }

@@ -99,6 +99,25 @@ const expression = { blinkLeft: 0, blinkRight: 0.1, smileLeft: 0.2, smileRight: 
 const camera = { mode: 'avatar', source: 'camera', label: 'Камера' }
 
 describe('Команды локального вывода', () => {
+  it('сохраняет числовую калибровку взгляда и бровей без точек лица', () => {
+    const extra = { browLeft: .23, browRight: -.12, gazeX: -.1, gazeY: .06 }
+    const calibration = { motion, expression: { ...expression, ...extra, points: [1, 2] } }
+    const result = readCommand({ action: 'start', options: { ...camera, calibration } })
+    if (result.action !== 'start') {
+      throw new Error('Ожидался запуск камеры')
+    }
+    expect(result.options.calibration).toStrictEqual({ motion, expression: { ...expression, ...extra } })
+  })
+
+  it.each([
+    { browLeft: 1.01 }, { browRight: -1.01 }, { browLeft: null }, { browRight: NaN },
+    { gazeX: .03 }, { gazeY: .01 }, { gazeX: .37, gazeY: 0 }, { gazeX: 0, gazeY: -.31 },
+    { gazeX: '0', gazeY: 0 }, { gazeX: 0, gazeY: Infinity },
+  ])('отклоняет ненадёжную или неполную калибровку взгляда и бровей №%#', extra => {
+    const calibration = { motion, expression: { ...expression, ...extra } }
+    expect(() => readCommand({ action: 'start', options: { ...camera, calibration } })).toThrow(/калибровку/)
+  })
+
   it.each([
     { motion: { ...motion, x: -0.01 }, expression },
     { motion: { ...motion, roll: Math.PI }, expression },

@@ -78,6 +78,21 @@
   padding: 10px 12px;
 }
 .phone-controls .camera-mode { text-align: center; font-weight: 720; font-size: 14px; }
+.phone-controls .sharing {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px 4px 10px;
+}
+.phone-controls .sharing button {
+  flex: none;
+  width: auto;
+  background: white;
+  color: #6121bb;
+  padding-inline: 9px;
+  font-size: 14px;
+}
 .phone .hint { font-size: 14px; }
 .phone:not(.active) .portrait:has(.online) { height: clamp(163px, 30dvh, 295px); }
 .phone-controls { gap: 11px; padding-top: 16px; }

@@ -49,7 +49,7 @@ test('непрерывный канал и локальный трекер пр�
             if (now - last >= 300) silences++
             longest = Math.max(longest, now - last)
             last = now
-          } else if (message.kind === 'lost') lost++
+          } else if (message.kind === 'lost' || message.kind === 'idle') lost++
           return Reflect.apply(send, channel, args)
         },
       })

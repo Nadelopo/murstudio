@@ -22,6 +22,7 @@ export function useRemoteCamera(active: ShallowRef<SourceState | undefined>,
   const camera = shallowRef<CameraReport>()
   const commandFailed = ref(false)
   let session = ''
+  let extended = false
   let player: ReturnType<typeof phonePlayback> | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
 
@@ -43,6 +44,7 @@ export function useRemoteCamera(active: ShallowRef<SourceState | undefined>,
         motion(frame) { motion.value = frame },
         tiles(frame) { tiles.value = frame },
       })
+      player.reset(extended)
       player.source(state)
       player.ready(id)
       configure()
@@ -57,6 +59,8 @@ export function useRemoteCamera(active: ShallowRef<SourceState | undefined>,
           const first = !camera.value
           camera.value = message.value
           if (first) configure()
+        } else if (message?.kind === 'hideFace') {
+          player.fragments(false)
         }
         return
       }
@@ -98,6 +102,11 @@ export function useRemoteCamera(active: ShallowRef<SourceState | undefined>,
     if (!document.hidden) configure()
   }
 
+  function resetPlayback(requestExtended: boolean) {
+    extended = requestExtended
+    player?.reset(extended)
+  }
+
   watch(active, (state, previous) => {
     if (state?.source !== 'phone' || previous?.generation === state.generation || !player) return
     camera.value = undefined
@@ -112,6 +121,6 @@ export function useRemoteCamera(active: ShallowRef<SourceState | undefined>,
       preview.reset()
     })
   }
-  return { preview, previewReady, previewFailed, retryPreview: preview.retry, motion, tiles, camera,
+  return { preview, previewReady, previewFailed, retryPreview: preview.retry, resetPlayback, motion, tiles, camera,
     commandFailed, operate, changeCamera }
 }

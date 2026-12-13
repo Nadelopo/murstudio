@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Locator, Page } from '@playwright/test'
 import { btn, connectOutput, expect, test } from './connected'
-import { loadArt, whale } from './art'
+import { loadArt, loadArtWithStandardFace, whale } from './art'
 import { inspectCamera, show, syntheticCamera } from './synthetic-camera'
 import type { SceneFrame } from '../../src/obs/protocol'
 
@@ -86,7 +86,7 @@ test('пример shout в JSON поворачивает уши, студия �
   await monitor(obs)
   await page.goto('/')
   const url = await connectOutput(page, obs)
-  const editor = await loadArt(page, rabbit)
+  const editor = await loadArtWithStandardFace(page, rabbit)
   await editor.getByRole('button', { name: 'Реакции' }).click()
   const modal = dialog(page)
   const input = modal.getByLabel('Событие', { exact: true })
@@ -157,7 +157,7 @@ test('уровень улыбки с камеры двигает два слоя
   await btn(page, 'Мимика').click()
   await btn(page, 'Включить камеру').click()
   await expect(btn(page, 'Калибровать')).toBeEnabled({ timeout: 15000 })
-  const editor = await loadArt(page, rabbit)
+  const editor = await loadArtWithStandardFace(page, rabbit)
   await btn(page, 'Применить').click()
   await expect(editor).toHaveCount(0)
   await open(page)
@@ -209,9 +209,12 @@ test('настройка правил с панели для встроенно�
   await expect(hero).toHaveAttribute('transform', /scale\(1\./)
   await btn(page, 'Выбрать персонажа').click()
   await btn(page, 'Картошка').click()
+  // В приватной сцене смена героя завершается после записи на сервере.
+  await expect(page.locator('.character > #cat')).toHaveAttribute('data-character', 'potato')
   expect(await hero.getAttribute('transform')).toBeNull()
   await btn(page, 'Выбрать персонажа').click()
   await btn(page, 'Кот').click()
+  await expect(page.locator('.character > #cat')).toHaveAttribute('data-character', 'cat')
   await expect(hero).toHaveAttribute('transform', /scale\(1\./)
   await btn(page, 'Вывод в OBS').click()
   await btn(page, 'Включить вывод').click()
@@ -255,7 +258,7 @@ test('вложенный масштаб и поворот SVG не увелич�
       <g transform="scale(0)"><g id="flat"><rect x="10" y="12" width="10" height="10"/></g></g>
     </svg>`),
   }
-  const editor = await loadArt(page, file)
+  const editor = await loadArtWithStandardFace(page, file)
   await editor.getByRole('button', { name: 'Реакции' }).click()
   const modal = dialog(page)
   const move = { on: 'smile', action: 'move', x: 40, y: 0 }
@@ -291,7 +294,7 @@ test('вложенный масштаб и поворот SVG не увелич�
 
 test('при выходе слоя за viewBox не проступают скрытые фрагменты рисунка', async ({ page }) => {
   await page.goto('/')
-  const editor = await loadArt(page, {
+  const editor = await loadArtWithStandardFace(page, {
     name: 'Край.svg', mimeType: 'image/svg+xml',
     buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 625 625">
       <g transform="translate(100 100)">
@@ -354,7 +357,7 @@ test('на микрофон реагирует речь и крик, автом�
     })
   })
   await page.goto('/')
-  const editor = await loadArt(page, rabbit)
+  const editor = await loadArtWithStandardFace(page, rabbit)
   await editor.getByRole('button', { name: 'Реакции' }).click()
   await load(page, [
     rule('ears-shout'),

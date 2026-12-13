@@ -20,7 +20,7 @@ async function assertPrivacy(phone: Page, obs: Page) {
         if (raw === 'binary' || raw.length > 1024) return false
         const packet = JSON.parse(raw)
         const extra: Record<string, string[]> = {
-          pose: ['capturedAt', 'pose'], wink: ['capturedAt'], lost: ['capturedAt'], ping: ['sentAt'],
+          pose: ['capturedAt', 'pose'], wink: ['capturedAt'], lost: ['capturedAt'], idle: ['capturedAt'], ping: ['sentAt'],
           pong: ['sentAt', 'through'],
         }
         if (!Object.hasOwn(extra, packet.kind)) return false
@@ -78,6 +78,7 @@ test('управляет лицом через MediaPipe без панели п�
   await show(phone, -1)
   await expect(phone.getByText('Лицо не видно')).toBeVisible()
   await neutral(obs)
+  await assertPrivacy(phone, obs)
   await show(phone, 2, 0.13)
   await expect(obs.locator('#mouth-opening')).toHaveAttribute('display', 'inline')
   await repeat(phone)

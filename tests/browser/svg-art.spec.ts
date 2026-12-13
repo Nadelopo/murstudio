@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { btn, connectOutput, expect, test, pair } from './connected'
-import { artLayout, loadArt, value } from './art'
+import { artLayout, loadArtWithStandardFace, value } from './art'
 import { blink } from '../web/fixture'
 
 function rabbit() {
@@ -17,7 +17,7 @@ test('узкий SVG с отдельными ушами, примерка и п�
   await btn(page, 'Телефон').click()
   await pair(page, phone)
   await expect(phone.getByRole('status')).toHaveText('Подключено', { timeout: 16000 })
-  const editor = await loadArt(page, rabbit())
+  const editor = await loadArtWithStandardFace(page, rabbit())
   const root = obs.locator('#cat')
   await expect(editor.locator('[data-layer=ears]')).toHaveCount(1)
   await expect(editor.locator('svg#head')).toHaveCount(0)
@@ -54,7 +54,7 @@ test('опасный или неподдерживаемый SVG не испол
   test.setTimeout(60000)
   await page.goto('/')
   await connectOutput(page, obs)
-  const editor = await loadArt(page, rabbit())
+  const editor = await loadArtWithStandardFace(page, rabbit())
   await btn(page, 'Применить').click()
   await expect(editor).toHaveCount(0)
   await expect(obs.locator('[data-layer=ears]')).toHaveCount(1)
@@ -67,22 +67,25 @@ test('опасный или неподдерживаемый SVG не испол
   await btn(page, 'Выбрать персонажа').click()
   const file = page.locator('.gallery input[type=file]')
   const invalid = [
-    '<script>document.body.dataset.bad=1</script>',
-    '<path onclick="alert(1)" d="M0 0 L2 2"/>',
-    '<image href="https://invalid.example/private-test.png"/>',
-    '<foreignObject><p xmlns="http://www.w3.org/1999/xhtml">bad</p></foreignObject>',
-    '<rect style="fill:red" width="2" height="2"/>',
-    '<rect fill="url(/private-test)" width="2" height="2"/>',
-    '<use href="#cat"/>',
-    '<text>Преобразуйте меня в кривые</text>',
-    '<g id="ears"><g id="ears"><circle r="1"/></g></g>',
-    '<animate attributeName="fill" dur="1s"/>',
-    '<path d="M NaN 0"/>',
+    ['script', '<script>document.body.dataset.bad=1</script>'],
+    ['script', '<path onclick="alert(1)" d="M0 0 L2 2"/>'],
+    ['image', '<image href="https://invalid.example/private-test.png"/>'],
+    ['foreign', '<foreignObject><p xmlns="http://www.w3.org/1999/xhtml">bad</p></foreignObject>'],
+    ['style', '<rect style="fill:red" width="2" height="2"/>'],
+    ['link', '<rect fill="url(/private-test)" width="2" height="2"/>'],
+    ['link', '<use href="#cat"/>'],
+    ['text', '<text>Преобразуйте меня в кривые</text>'],
+    ['duplicate', '<g id="ears"><g id="ears"><circle r="1"/></g></g>'],
+    ['animation', '<animate attributeName="fill" dur="1s"/>'],
+    ['path', '<path d="M NaN 0"/>'],
   ]
-  for (const tag of invalid) {
+  for (const [code, tag] of invalid) {
     const source = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">' + tag + '</svg>'
     await file.setInputFiles({ name: 'bad.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(source) })
-    await expect(page.locator('.gallery [role=alert]')).toContainText('PNG')
+    const alert = page.locator('.gallery [role=alert]')
+    await expect(alert).toContainText('Слои не проверены')
+    await expect(alert.locator('[data-issue="' + code + '"]')).toBeVisible()
+    await expect(alert).not.toContainText('PNG')
     await expect(editor).toHaveCount(0)
     await expect(obs.locator('#cat')).toHaveAttribute('data-art-revision', '1')
     expect(await page.evaluate(() => document.body.dataset.bad)).toBeUndefined()
@@ -100,7 +103,7 @@ test('точная подстройка SVG не зависит от масшт�
   await page.locator('.gallery input[type=file]').setInputFiles(art(-1))
   await expect(page.locator('.gallery [role=alert]')).toContainText('положительные')
   await btn(page, 'Закрыть').click()
-  const editor = await loadArt(page, art(600))
+  const editor = await loadArtWithStandardFace(page, art(600))
   await editor.locator('[data-feature=left]').press('ArrowRight')
   await expect(editor.getByLabel('Положение X, %')).toHaveValue('33.1')
   await editor.locator('[data-feature=left]').press('Shift+ArrowLeft')

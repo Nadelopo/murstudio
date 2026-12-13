@@ -212,14 +212,19 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
     }
   }
 
-  function open() {
+  function open(forDraft = false) {
+    const current = storageError.value ? undefined : ownerKeys()
+    // У локального черновика ещё нет прав. Чужая новая сцена не должна
+    // становиться его адресатом даже при совпадении нулевых ревизий.
+    if (forDraft && current && current.scene !== scene.value?.scene) {
+      throw new Error('В другой вкладке появилась новая сцена. Проверьте её перед применением рисунка.')
+    }
     close()
     deleting = false
     removed.value = false
     error.value = ''
     waiting.value = true
     if (!storageError.value) {
-      const current = ownerKeys()
       if (current === null && scene.value) {
         scene.value = null
         waiting.value = false
@@ -276,5 +281,6 @@ export function useOwner(automatic = () => true, phoneAddress = () => location.o
   })
 
   return { ...remote, scene, state, character, error, storageError, waiting, invitation, inviting, seconds, connected,
-    status, source, open, close, send, choose, decide, retryStorage, access, active, expired, removed }
+    status, source, open: () => open(), openForDraft: () => open(true),
+    close, send, choose, decide, retryStorage, access, active, expired, removed }
 }

@@ -4,11 +4,12 @@ import { validResolution } from '../../src/core/devices'
 import { createCamera, TrackerLoadError } from '../../src/media/camera'
 import { createDeviceList } from '../../src/media/devices'
 import type { CameraStatus } from '../shared/protocol'
+import type { TrackingLoss } from '../shared/motion'
 
 type Output = {
   pose(value: FacePose, capturedAt: number, face?: FaceMeasurement, image?: ImageBitmap): void
   cutout(): boolean
-  lost(): void
+  lost(reason: TrackingLoss): void
   allowed(): boolean
 }
 
@@ -59,14 +60,16 @@ export function usePhoneCamera(output: Output) {
   let latest: FaceMeasurement | undefined
   let capture: Capture | undefined
   let disposed = false
+  let idle = false
 
-  function clear() {
+  function clear(reason: TrackingLoss = 'lost') {
+    if (!found.value && !(idle && reason === 'lost')) return
+
     latest = undefined
     animator.resetMotion()
-    if (!found.value) return
-
+    idle = reason === 'idle'
     found.value = false
-    output.lost()
+    output.lost(reason)
   }
 
   function reset() {
@@ -204,6 +207,7 @@ export function usePhoneCamera(output: Output) {
           }
 
           latest = face
+          idle = false
           found.value = true
           const pose = animator.step(face, capturedAt, { mirror: mirror.value, smoothing: smoothing.value })
           if (image && output.cutout()) {
@@ -211,6 +215,9 @@ export function usePhoneCamera(output: Output) {
           } else {
             output.pose(pose, capturedAt)
           }
+        },
+        missing() {
+          if (capture === owner) clear('idle')
         },
         clear() {
           if (capture === owner) {
@@ -282,6 +289,10 @@ export function usePhoneCamera(output: Output) {
     capture?.camera?.setMode(output.cutout())
   }
 
+  function hideFace() {
+    capture?.camera?.setMode(false, 'keepTracking')
+  }
+
   return { stream, state, loading, mirror, calibrated, found, frozen, message, devices, selected,
-    start, stop, select, calibrate, updateMode, reset, smoothing, resolution, captureId, deviceRevision }
+    start, stop, select, calibrate, updateMode, hideFace, reset, smoothing, resolution, captureId, deviceRevision }
 }

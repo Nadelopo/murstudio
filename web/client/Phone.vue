@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CircleStop, Monitor, RefreshCcw, ScanFace, ShieldCheck, Smile, Smartphone, Video, VideoOff, X } from '@lucide/vue'
+import { CircleStop, EyeOff, Monitor, RefreshCcw, ScanFace, ShieldCheck, Smile, Smartphone, Video, VideoOff, X } from '@lucide/vue'
 import type { CharacterId } from '../../src/core/characters'
 import { defaults } from '../../src/core/settings'
 import { cameraMessage, readCameraMessage, type CameraChoice, type CameraReport } from '../shared/phoneControls'
@@ -84,6 +84,15 @@ function stop(reason = '') {
   allowed.value = false
   camera.stop(reason)
   configure()
+}
+
+function hideFace() {
+  if (!allowed.value) return
+
+  // Отзыв действует для обоих получателей до нового запуска на телефоне.
+  allowed.value = false
+  feed.hideFace()
+  camera.hideFace()
 }
 
 watch([stream, loading], ([video, waiting]) => {
@@ -394,8 +403,13 @@ onBeforeUnmount(() => {
           <template v-else-if="stream">
             <h1><Monitor /> Управление на ПК</h1>
             <p>Оставьте страницу открытой. Калибровка, зеркало и выбор камеры доступны в студии.</p>
-            <p class="camera-mode">{{ !allowed ? 'Передача только мимики' :
-              cutout ? 'Режим «Живое лицо»' : 'Режим «Мимика»' }}</p>
+            <div v-if="allowed && cutout" class="camera-mode sharing">
+              <span>Режим «Живое лицо»</span>
+              <button class="soft" title="Оставить только мимику до следующего запуска камеры" @click="hideFace">
+                <EyeOff /> Скрыть лицо
+              </button>
+            </div>
+            <p v-else class="camera-mode">{{ allowed ? 'Режим «Мимика»' : 'Передача только мимики' }}</p>
             <button class="soft" @click="stop()"><VideoOff /> Выключить камеру</button>
           </template>
           <template v-else>

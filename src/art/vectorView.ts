@@ -5,13 +5,14 @@ const svg = 'http://www.w3.org/2000/svg'
 
 // Сюда попадает только описание из readVector. Группы для реакций вынесены
 // наружу, чтобы движение не подменяло исходное преобразование рисунка.
-function primitive(node: VectorNode): SVGElement {
+function primitive(node: VectorNode, path: string): SVGElement {
   const element = document.createElementNS(svg, node.tag)
+  element.setAttribute('data-svg-path', path)
   for (const [name, value] of Object.entries(node.attrs)) {
     element.setAttribute(name, value)
   }
   if (node.children) {
-    element.append(...node.children.map(primitive))
+    element.append(...node.children.map((child, index) => primitive(child, path + '.' + index)))
   }
   if (!node.name) {
     return element
@@ -27,7 +28,7 @@ function vector(layer: VectorLayer) {
   drawing.setAttribute('viewBox', [layer.x, layer.y, layer.width, layer.height].join(' '))
   drawing.setAttribute('stroke-linecap', 'butt')
   drawing.setAttribute('stroke-linejoin', 'miter')
-  drawing.append(...layer.children.map(primitive))
+  drawing.append(...layer.children.map((node, index) => primitive(node, String(index))))
   return drawing
 }
 

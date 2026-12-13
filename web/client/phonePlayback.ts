@@ -29,15 +29,23 @@ export function phonePlayback(scene: ReturnType<typeof createScene>, send: (text
   } | undefined
   let generation: number | undefined
   let session = ''
-  let visible = false
+  let visibleUntil = 0
   let supported = false
+  let extended = false
 
-  function clear() {
+  function clear(reason?: 'idle') {
+    const expires = latest && (visibleUntil || latest.expires)
     latest = undefined
     preview?.motion()
     preview?.tiles()
+    visibleUntil = 0
     fragments?.reset()
-    visible = false
+    if (reason === 'idle' && expires) {
+      scene.unmask()
+      scene.reactions.reset()
+      display.idle(scene.drawing().pose, expires)
+      return
+    }
     display.clear()
   }
 
@@ -48,20 +56,22 @@ export function phonePlayback(scene: ReturnType<typeof createScene>, send: (text
       fragments?.pose(stamp, pose, expires)
     }
     // Пока видны пиксели, двигать их может только та же пара позы и снимка.
-    if (!visible) {
+    if (!visibleUntil) {
       display.pose(pose, expires)
-      scene.reactions.follow(pose)
     }
+    // Жесты идут строго по числовому каналу. Опоздавший WebP может
+    // показывать начало движения, но не должен повторно взводить реакцию.
+    scene.reactions.follow(pose)
   }
 
   function fallback() {
+    if (!visibleUntil) return
     preview?.tiles()
-    visible = false
+    visibleUntil = 0
     if (latest && latest.expires > performance.now()) {
       // Пропал только WebP. Жест всё ещё удерживается на числовом канале.
       scene.unmask()
       display.pose(latest.pose, latest.expires)
-      scene.reactions.follow(latest.pose)
     } else {
       display.clear()
     }
@@ -79,11 +89,11 @@ export function phonePlayback(scene: ReturnType<typeof createScene>, send: (text
     const current = new FragmentReceiver(session, generation, (pose, image, expires, data) => {
       if (document.hidden) return
 
-      display.suspend()
-      visible = true
-      scene.fragments(pose, image, preview?.layout() ?? layout)
-      preview?.tiles({ pose, expires, data })
-      scene.reactions.follow(pose)
+      display.pose(pose, expires, current => {
+        visibleUntil = expires
+        scene.fragments(current, image, preview?.layout() ?? layout)
+        preview?.tiles({ pose, expires, data })
+      })
     }, fallback)
     fragments = current
     supportsWebP().then(ok => {
@@ -101,16 +111,18 @@ export function phonePlayback(scene: ReturnType<typeof createScene>, send: (text
       configure()
     },
     ready(id: string) {
+      motion?.close()
       layout = undefined
       session = id
       motion = new MotionReceiver(id, send, draw, clear)
       configure()
-      motion.start()
+      motion.start(extended)
     },
     receive(data: string) {
       if (!preview && generation && data.includes('"control"')) {
         const message = readCameraMessage(data, session, generation)
         if (message?.kind === 'layout') layout = message.value
+        if (message?.kind === 'hideFace') fragments?.reset()
         return
       }
       if (!document.hidden) {
@@ -134,8 +146,9 @@ export function phonePlayback(scene: ReturnType<typeof createScene>, send: (text
         motion?.reset()
       }
     },
-    reset() {
-      motion?.reset()
+    reset(requestExtended = extended) {
+      extended = requestExtended
+      motion?.reset(extended)
     },
     close() {
       session = ''

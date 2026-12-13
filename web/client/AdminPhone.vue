@@ -45,7 +45,7 @@ const {
   pose(pose, capturedAt) {
     if (capturedAt >= since) sender?.pose(pose, capturedAt)
   },
-  lost() { sender?.lost() },
+  lost(reason) { sender?.lost(reason) },
 })
 
 // Передаём только состояние. Названия камер, сообщения и параметры остаются на телефоне.

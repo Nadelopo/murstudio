@@ -59,6 +59,12 @@ export async function loadArt(page: Page, file: Upload | Promise<Upload> = whale
   return editor
 }
 
+export async function loadArtWithStandardFace(page: Page, file: Upload) {
+  const editor = await loadArt(page, file)
+  await editor.getByRole('button', { name: 'Стандартное лицо', exact: true }).click()
+  return editor
+}
+
 export async function value(editor: Locator, name: string, number: number) {
   const field = editor.getByLabel(name, { exact: true })
   await field.fill(String(number))

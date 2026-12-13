@@ -98,6 +98,20 @@ it('большой таймаут трекера не продлевает ож�
 
 const face = measureFace(demoFrame(0).sample)!
 
+it('передаёт свежую позу без пикселей, когда только вырезы вышли за край кадра', async () => {
+  const { camera, frame, reply, receive, clear } = await setup()
+  camera.setMode(true)
+  clear.mockClear()
+  vi.advanceTimersByTime(75)
+  frame(1)
+  reply({ kind: 'result', face })
+  expect(receive).toHaveBeenCalledWith(face, 75, undefined)
+  expect(clear).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(300)
+  expect(clear).toHaveBeenCalledOnce()
+  camera.close()
+})
+
 it.each([false, true])('повторы не обновляют задержку и не оживляют лицо после 300 мс, cutout = %s', async cutout => {
   const { camera, frame, reply, receive, clear, metrics, frozen, post, video } = await setup()
   camera.setMode(cutout)

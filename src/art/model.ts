@@ -1,6 +1,11 @@
 import type { CharacterId } from '../core/characters'
 import { layerNames, readVector, type VectorLayer } from './vector'
 import { readRules, type ReactionRule } from '../reactions/rules'
+import { numberIn, object } from './fields'
+import { readSvgFace, type SvgFace } from '../svg-face/bindings'
+import { prepareFace } from '../svg-face/prepare'
+
+export { numberIn, object } from './fields'
 
 export const features = ['left', 'right', 'mouth'] as const
 export type Feature = typeof features[number]
@@ -30,7 +35,6 @@ type PresetLayer = {
 }
 
 type Description = {
-  version: 1
   revision: number
   name: string
   width: number
@@ -40,12 +44,21 @@ type Description = {
   rules: ReactionRule[]
 }
 
-export type CustomCharacter = Description & {
+export type SvgCharacter = Description & {
   id: 'custom'
+  version: 2
+  layers: [VectorLayer]
+  svgFace: SvgFace
+}
+
+export type CustomCharacter = SvgCharacter | Description & {
+  id: 'custom'
+  version: 1
   layers: [PngLayer | VectorLayer]
 }
 
 export type Preset = Description & {
+  version: 1
   id: CharacterId
   layers: PresetLayer[]
 }
@@ -94,36 +107,22 @@ export function defaultFace(width: number, height: number): Face {
 
 export function fromPng(image: { width: number; height: number; data: string }, name: string): CustomCharacter {
   const { width, height, data } = image
-  return fromLayer({ kind: 'png', data }, name, width, height)
-}
-
-export function fromVector(layer: VectorLayer, name: string): CustomCharacter {
-  return fromLayer(layer, name, layer.width, layer.height)
-}
-
-function fromLayer(layer: PngLayer | VectorLayer, name: string, width: number, height: number): CustomCharacter {
   return {
     version: 1, revision: 0, id: 'custom', name, width, height,
-    layers: [layer],
+    layers: [{ kind: 'png', data }],
     pivot: { x: .5, y: .5 },
     face: defaultFace(width, height),
     rules: [],
   }
 }
 
-export function object(value: unknown, fields: string[]) {
-  if (!value || Array.isArray(value) || typeof value !== 'object' ||
-      Object.keys(value).length !== fields.length || !fields.every(key => Object.hasOwn(value, key))) {
-    throw new Error('Проверьте поля описания персонажа.')
+export function fromVector(source: VectorLayer, name: string): SvgCharacter {
+  const layer = readVector(source)
+  const { width, height } = layer
+  return {
+    version: 2, revision: 0, id: 'custom', name, width, height, layers: [layer], rules: [],
+    ...prepareFace(layer, defaultFace(width, height)),
   }
-  return value as Record<string, unknown>
-}
-
-export function numberIn(value: unknown, min: number, max: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new Error('Допустимо число от ' + min + ' до ' + max + '.')
-  }
-  return value
 }
 
 function position(point: Record<string, unknown>): Point {
@@ -163,9 +162,13 @@ function readLayers(value: unknown): CustomCharacter['layers'] {
 // Из неизвестного документа не копируем произвольные поля или атрибуты.
 // Пиксели дополнительно проверяются при декодировании и на стороне сервера.
 export function readCharacter(value: unknown): CustomCharacter {
-  const record = object(value, ['version', 'revision', 'id', 'name', 'width', 'height', 'layers', 'pivot', 'face', 'rules'])
+  const fields = ['version', 'revision', 'id', 'name', 'width', 'height', 'layers', 'pivot', 'face', 'rules']
+  if (value && typeof value === 'object' && 'version' in value && value.version === 2) {
+    fields.push('svgFace')
+  }
+  const record = object(value, fields)
   const { name, revision } = record
-  if (record.version !== 1 || record.id !== 'custom' || typeof revision !== 'number' ||
+  if ((record.version !== 1 && record.version !== 2) || record.id !== 'custom' || typeof revision !== 'number' ||
       !Number.isSafeInteger(revision) || revision < 0) {
     throw new Error('Формат персонажа не поддерживается.')
   }
@@ -185,11 +188,17 @@ export function readCharacter(value: unknown): CustomCharacter {
   }
 
   const face = object(record.face, [...features])
-  return {
-    version: 1, revision, id: 'custom', name: name.trim(), width, height,
-    layers,
+  const description: Description = {
+    revision, name: name.trim(), width, height,
     pivot: position(object(record.pivot, ['x', 'y'])),
     face: { left: region(face.left), right: region(face.right), mouth: region(face.mouth) },
     rules: readRules(record.rules, layer.kind === 'svg' ? layerNames(layer) : []),
   }
+  if (record.version === 1) {
+    return { ...description, id: 'custom', version: 1, layers }
+  }
+  if (layer.kind !== 'svg') {
+    throw new Error('Привязки к слоям доступны только в SVG.')
+  }
+  return { ...description, id: 'custom', version: 2, layers: [layer], svgFace: readSvgFace(record.svgFace, layer) }
 }

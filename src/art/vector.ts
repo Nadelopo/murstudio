@@ -1,3 +1,11 @@
+import {
+  maxAttributeLength, maxAttributes, maxCoordinate, maxDepth, maxDimension, maxGeometryLength,
+  maxGroupName, maxNodes, maxScale, maxSegments, maxStrokeWidth, maxSvgBytes, maxTransforms, minDimension,
+  SvgImportError, type SvgImportCode,
+} from '../svg-face/importErrors'
+
+export { maxDepth, maxNodes, maxSvgBytes }
+
 const geometry = {
   g: [],
   path: ['d'],
@@ -25,10 +33,6 @@ export type VectorLayer = {
   children: VectorNode[]
 }
 
-export const maxSvgBytes = 512 * 1024
-export const maxNodes = 512
-export const maxDepth = 12
-
 const names = new Set([
   'none', 'transparent', 'black', 'silver', 'gray', 'grey', 'white', 'maroon', 'red',
   'purple', 'fuchsia', 'green', 'lime', 'olive', 'yellow', 'navy', 'blue', 'teal',
@@ -42,9 +46,9 @@ const pathArity: Record<string, number> = {
   M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0,
 }
 const decimal = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y
-const limit = 16_384
 
 type Budget = {
+  problems: Set<SvgImportCode>
   names: Set<string>
   nodes: number
   shapes: number
@@ -55,14 +59,14 @@ type Budget = {
 function fields(input: unknown, allowed?: string[]) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       (allowed && Object.keys(input).some(key => !allowed.includes(key)))) {
-    throw new Error('В описании SVG недопустимые поля.')
+    throw new SvgImportError('structure')
   }
   return input as Record<string, unknown>
 }
 
-function number(value: unknown, min = -limit, max = limit) {
+function number(value: unknown, min = -maxCoordinate, max = maxCoordinate, code: SvgImportCode = 'number') {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-    throw new Error('Число в SVG вне диапазона от ' + min + ' до ' + max + '.')
+    throw new SvgImportError(code)
   }
   return value
 }
@@ -70,7 +74,7 @@ function number(value: unknown, min = -limit, max = limit) {
 function decimalValue(value: string) {
   decimal.lastIndex = 0
   if (value.length > 32 || !decimal.test(value) || decimal.lastIndex !== value.length) {
-    throw new Error('В SVG ожидалось число без единиц измерения.')
+    throw new SvgImportError('number')
   }
 
   return number(Number(value))
@@ -87,7 +91,7 @@ function checkPaint(value: string) {
 
   const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(value)
   if (!rgb || rgb.slice(1).some(component => Number(component) > 255)) {
-    throw new Error('Для заливки и штриха SVG подходят обычные цвета, например #ffcc77. Ссылки и градиенты запрещены.')
+    throw new SvgImportError(/^url\s*\(/i.test(value) ? 'link' : 'paint')
   }
 }
 
@@ -100,17 +104,17 @@ function checkTransform(value: string, inherited: number) {
   while (offset < value.length) {
     operation.lastIndex = offset
     const match = operation.exec(value)
-    if (!match || ++count > 8) {
-      throw new Error('Для transform в SVG доступны до восьми translate, rotate или scale.')
+    if (!match || ++count > maxTransforms) {
+      throw new SvgImportError('transform')
     }
 
     const values = numberList(match[2])
     if (match[1] === 'rotate' ? values.length !== 1 && values.length !== 3 : values.length > 2) {
-      throw new Error('Проверьте параметры transform в SVG.')
+      throw new SvgImportError('transform')
     }
     if (match[1] === 'scale') {
       scale *= Math.max(...values.map(Math.abs))
-      number(scale, 0, 100)
+      number(scale, 0, maxScale, 'transform')
     }
 
     offset = operation.lastIndex
@@ -120,23 +124,23 @@ function checkTransform(value: string, inherited: number) {
     separator.exec(value)
     offset = separator.lastIndex
     if (offset === value.length) {
-      throw new Error('Лишняя запятая в transform.')
+      throw new SvgImportError('transform')
     }
   }
   return scale
 }
 
 function segment(budget: Budget) {
-  if (++budget.segments > 4096) {
-    throw new Error('Слишком сложные контуры SVG. Сократите число сегментов и точек до 4096.')
+  if (++budget.segments > maxSegments) {
+    throw new SvgImportError(budget.problems.add('segments'))
   }
 }
 
 // Идём по строке последовательно. Учитываем неявные повторения команды и
 // сжатую запись с соседними числами, например M10-2l.5.5.
-function checkPath(value: string, budget: Budget) {
+export function visitPath(value: string, visit: (command: string, values: number[]) => void) {
   function invalid(): never {
-    throw new Error('Проверьте команды и координаты контура d в SVG.')
+    throw new SvgImportError('path')
   }
 
   if (!/^[Mm]/.test(value)) {
@@ -152,117 +156,179 @@ function checkPath(value: string, budget: Budget) {
   }
 
   while (offset < value.length) {
-    segment(budget)
-    const next = value[offset].toUpperCase()
-    const explicit = Object.hasOwn(pathArity, next)
+    const next = value[offset]
+    const explicit = /^[a-zA-Z]$/.test(next) && Object.hasOwn(pathArity, next.toUpperCase())
     if (explicit) {
       command = next
       offset++
       skip()
-    } else if (!command || command === 'Z') {
+    } else if (!command || command.toUpperCase() === 'Z') {
       invalid()
     }
 
-    for (let param = 0; param < pathArity[command]; param++) {
+    const kind = command.toUpperCase()
+    const values: number[] = []
+    for (let param = 0; param < pathArity[kind]; param++) {
       if (value[offset] === ',' && (param || !explicit)) {
         offset++
         skip()
       }
 
-      if (command === 'A' && (param === 3 || param === 4)) {
+      if (kind === 'A' && (param === 3 || param === 4)) {
         if (value[offset] !== '0' && value[offset] !== '1') {
           invalid()
         }
-        offset++
+        values.push(Number(value[offset++]))
       } else {
         decimal.lastIndex = offset
         const match = decimal.exec(value)
         if (!match || match[0].length > 32) {
           invalid()
         }
-        number(Number(match[0]), command === 'A' && param < 2 ? 0 : -limit)
+        values.push(number(Number(match[0]), kind === 'A' && param < 2 ? 0 : -maxCoordinate))
         offset = decimal.lastIndex
       }
       skip()
     }
+    visit(command, values)
+    if (kind === 'M') {
+      command = command === 'M' ? 'L' : 'l'
+    }
+  }
+}
+
+export function elementIssue(tag: string): SvgImportCode | undefined {
+  if (Object.hasOwn(geometry, tag)) return
+
+  switch (tag) {
+    case 'script': return 'script'
+    case 'style': return 'style'
+    case 'use': case 'a': return 'link'
+    case 'linearGradient': case 'radialGradient': case 'stop': return 'gradient'
+    case 'filter': return 'filter'
+    case 'clipPath': case 'mask': return 'mask'
+    case 'image': return 'image'
+    case 'text': case 'tspan': case 'textPath': return 'text'
+    case 'foreignObject': return 'foreign'
+    case 'animate': case 'animateMotion': case 'animateTransform': case 'set': return 'animation'
+    default: return 'element'
+  }
+}
+
+export function forbiddenAttribute(key: string): SvgImportCode | undefined {
+  if (/^on/i.test(key)) {
+    return 'script'
+  }
+
+  switch (key) {
+    case 'style': case 'class': return 'style'
+    case 'href': case 'xlink:href': return 'link'
+    case 'filter': return 'filter'
+    case 'clip-path': case 'mask': return 'mask'
+    case 'id': return 'id'
+  }
+}
+
+function checkAttribute(tag: VectorNode['tag'], key: string, value: string, budget: Budget, inherited: number) {
+  const keys: readonly string[] = geometry[tag]
+  if (keys.includes(key)) {
+    if (key === 'd') {
+      visitPath(value, () => segment(budget))
+    } else if (key === 'points') {
+      const points = numberList(value)
+      if (points.length % 2 || points.length < (tag === 'polygon' ? 6 : 4)) {
+        throw new SvgImportError('points')
+      }
+      for (let i = 0; i < points.length; i += 2) {
+        segment(budget)
+      }
+    } else {
+      const size = ['r', 'rx', 'ry', 'width', 'height'].includes(key)
+      number(decimalValue(value), size ? 0 : -maxCoordinate, maxCoordinate, 'shape')
+    }
+  } else if (key === 'fill' || key === 'stroke') {
+    checkPaint(value)
+  } else if (key === 'transform') {
+    return checkTransform(value, inherited)
+  } else if (key === 'opacity' || key === 'stroke-opacity' || key === 'fill-opacity') {
+    number(decimalValue(value), 0, 1, 'opacity')
+  } else if (key === 'stroke-width') {
+    number(decimalValue(value), 0, maxStrokeWidth, 'stroke')
+  } else if (!(
+    (key === 'fill-rule' && ['nonzero', 'evenodd'].includes(value)) ||
+    (key === 'stroke-linecap' && ['round', 'butt', 'square'].includes(value)) ||
+    (key === 'stroke-linejoin' && ['round', 'miter', 'bevel'].includes(value))
+  )) {
+    throw new SvgImportError('attribute')
   }
 }
 
 function attributes(tag: VectorNode['tag'], input: unknown, budget: Budget, inherited: number) {
   const output: Record<string, string> = {}
   let scale = inherited
-  for (const [key, raw] of Object.entries(fields(input))) {
-    if (typeof raw !== 'string' || raw.length > 65536 ||
-        (key !== 'd' && key !== 'points' && raw.length > 512)) {
-      throw new Error('Проверьте длину и формат атрибутов SVG.')
+  const entries = Object.entries(fields(input))
+  if (entries.length > maxAttributes) {
+    throw new SvgImportError(budget.problems.add('attributes'))
+  }
+
+  for (const [key, raw] of entries) {
+    const forbidden = forbiddenAttribute(key)
+    if (forbidden) {
+      budget.problems.add(forbidden)
+      continue
+    }
+    const limit = key === 'd' || key === 'points' ? maxGeometryLength : maxAttributeLength
+    if (typeof raw !== 'string' || raw.length > limit) {
+      budget.problems.add(typeof raw === 'string' ? 'length' : 'attribute')
+      continue
     }
     budget.bytes += raw.length
     if (budget.bytes > maxSvgBytes) {
-      throw new Error('Сократите размер SVG до 512 КиБ.')
+      throw new SvgImportError(budget.problems.add('size'))
     }
 
     // У синтаксиса SVG свой набор пробелов. Не позволяем разбору JS
     // приравнять нестандартные разделители или Unicode-буквы к командам.
-    if (/[^\x20-\x7e\t\r\n]/.test(raw)) {
-      throw new Error('В атрибуте SVG недопустимый символ.')
-    }
     const value = raw.trim()
-    if (!value) {
-      throw new Error('Пустой атрибут SVG.')
+    if (/[^\x20-\x7e\t\r\n]/.test(raw) || !value) {
+      budget.problems.add('attribute')
+      continue
     }
-    const keys: readonly string[] = geometry[tag]
-    if (keys.includes(key)) {
-      if (key === 'd') {
-        checkPath(value, budget)
-      } else if (key === 'points') {
-        const points = numberList(value)
-        if (points.length % 2 || points.length < (tag === 'polygon' ? 6 : 4)) {
-          throw new Error('Проверьте пары координат points в SVG.')
-        }
-        for (let i = 0; i < points.length; i += 2) {
-          segment(budget)
-        }
-      } else {
-        const size = ['r', 'rx', 'ry', 'width', 'height'].includes(key)
-        number(decimalValue(value), size ? 0 : -limit)
+    try {
+      scale = checkAttribute(tag, key, value, budget, inherited) ?? scale
+      output[key] = value
+    } catch (reason) {
+      // Ошибки отдельных атрибутов независимы. По достижении лимита
+      // сегментов завершаем разбор вместе с уже известными причинами.
+      if (!(reason instanceof SvgImportError) || budget.problems.has('segments')) {
+        throw reason
       }
-    } else if (key === 'fill' || key === 'stroke') {
-      checkPaint(value)
-    } else if (key === 'transform') {
-      scale = checkTransform(value, inherited)
-    } else if (key === 'opacity' || key === 'stroke-opacity' || key === 'fill-opacity') {
-      number(decimalValue(value), 0, 1)
-    } else if (key === 'stroke-width') {
-      number(decimalValue(value), 0, 4096)
-    } else if (!(
-      (key === 'fill-rule' && ['nonzero', 'evenodd'].includes(value)) ||
-      (key === 'stroke-linecap' && ['round', 'butt', 'square'].includes(value)) ||
-      (key === 'stroke-linejoin' && ['round', 'miter', 'bevel'].includes(value))
-    )) {
-      throw new Error('Недопустимый атрибут SVG или его значение — ' + key.slice(0, 40) + '.')
+      for (const issue of reason.issues) {
+        budget.problems.add(issue.code)
+      }
     }
-    output[key] = value
   }
-  if (!required[tag].every(key => Object.hasOwn(output, key))) {
-    throw new Error('Не хватает параметров фигуры SVG ' + tag + '.')
+  if (!required[tag].every(key => entries.some(([name]) => name === key))) {
+    budget.problems.add('shape')
   }
   return { attrs: output, scale }
 }
 
 function nodes(input: unknown, budget: Budget, depth: number, inherited: number): VectorNode[] {
   if (!Array.isArray(input) || (input.length && depth > maxDepth)) {
-    throw new Error('Проверьте группы SVG. Допустимо до 12 уровней вложенности.')
+    throw new SvgImportError(budget.problems.add(Array.isArray(input) ? 'depth' : 'structure'))
   }
 
   const result: VectorNode[] = []
   for (const item of input) {
     if (++budget.nodes > maxNodes) {
-      throw new Error('Сократите число групп и фигур SVG до 512.')
+      throw new SvgImportError(budget.problems.add('nodes'))
     }
     const record = fields(item, ['tag', 'attrs', 'name', 'children'])
-    if (typeof record.tag !== 'string' || !Object.hasOwn(geometry, record.tag)) {
-      const name = typeof record.tag === 'string' ? ' «' + record.tag.slice(0, 40) + '»' : ''
-      throw new Error('Недопустимый элемент SVG' + name + '. Разрешены только группы, контуры и простые фигуры.')
+    const problem = typeof record.tag === 'string' ? elementIssue(record.tag) : 'element'
+    if (problem) {
+      budget.problems.add(problem)
+      continue
     }
     const tag = record.tag as VectorNode['tag']
     const { attrs, scale } = attributes(tag, record.attrs, budget, inherited)
@@ -270,17 +336,21 @@ function nodes(input: unknown, budget: Budget, depth: number, inherited: number)
     if (tag === 'g') {
       if (Object.hasOwn(record, 'name')) {
         const name = record.name
-        if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name) ||
-            name === 'hero' || budget.names.has(name)) {
-          throw new Error('Укажите уникальные id групп до 40 знаков с латинской буквы. Имя hero зарезервировано.')
+        if (typeof name !== 'string' || name.length > maxGroupName || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name)) {
+          budget.problems.add('name')
+        } else if (name === 'hero') {
+          budget.problems.add('reserved')
+        } else if (budget.names.has(name)) {
+          budget.problems.add('duplicate')
+        } else {
+          budget.names.add(name)
+          node.name = name
         }
-        budget.names.add(name)
-        node.name = name
       }
       node.children = nodes(record.children, budget, depth + 1, scale)
     } else {
       if (Object.hasOwn(record, 'children') || Object.hasOwn(record, 'name')) {
-        throw new Error('Только группа SVG может иметь имя или вложенные фигуры.')
+        budget.problems.add('structure')
       }
       budget.shapes++
     }
@@ -290,21 +360,32 @@ function nodes(input: unknown, budget: Budget, depth: number, inherited: number)
 }
 
 export function readVector(value: unknown): VectorLayer {
+  return readProjection(value)
+}
+
+// XML-проверка передаёт сюда уже обнаруженные причины. Данные с сервера
+// проходят тот же разбор, начиная с пустого списка.
+export function readProjection(value: unknown, known?: ReadonlySet<SvgImportCode>): VectorLayer {
   const doc = fields(value, ['kind', 'x', 'y', 'width', 'height', 'children'])
   if (doc.kind !== 'svg') {
-    throw new Error('Неверный тип слоя SVG.')
+    throw new SvgImportError('structure')
   }
-  const budget: Budget = { names: new Set(), nodes: 0, shapes: 0, segments: 0, bytes: 0 }
-  const result: VectorLayer = {
-    kind: 'svg',
-    x: number(doc.x), y: number(doc.y),
-    width: number(doc.width, .01, 4096), height: number(doc.height, .01, 4096),
-    children: nodes(doc.children, budget, 1, 1),
+  const problems = new Set(known)
+  const budget: Budget = { problems, names: new Set(), nodes: 0, shapes: 0, segments: 0, bytes: 0 }
+  const children = nodes(doc.children, budget, 1, 1)
+  if (problems.size) {
+    throw new SvgImportError(problems)
   }
   if (!budget.shapes) {
-    throw new Error('В SVG нет фигур.')
+    throw new SvgImportError('empty')
   }
-  return result
+  return {
+    kind: 'svg',
+    x: number(doc.x), y: number(doc.y),
+    width: number(doc.width, minDimension, maxDimension, 'viewport'),
+    height: number(doc.height, minDimension, maxDimension, 'viewport'),
+    children,
+  }
 }
 
 export function layerNames(layer: VectorLayer) {

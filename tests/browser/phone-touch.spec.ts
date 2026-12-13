@@ -8,6 +8,7 @@ async function controls(phone: Page, filename: string) {
   const stop = btn(phone, 'Стоп')
   await expect(stop).toBeVisible()
   await expect.poll(() => phone.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThan(2)
+  await expect.poll(() => phone.evaluate(() => document.querySelector('.phone')!.scrollWidth - innerWidth)).toBeLessThan(2)
   await expect(stop).toBeInViewport({ ratio: .95 })
   await phone.screenshot({ path: test.info().outputPath(filename + '.png'), scale: 'css', animations: 'disabled' })
 }
